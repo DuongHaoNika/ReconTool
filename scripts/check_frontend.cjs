@@ -1,0 +1,11 @@
+const fs = require('fs');
+const vm = require('vm');
+const script = fs.readFileSync('app/static/app.js', 'utf8');
+new vm.Script(script);
+new vm.Script(fs.readFileSync('app/static/theme.js', 'utf8'));
+new vm.Script(fs.readFileSync('app/static/recon.js', 'utf8'));
+new vm.Script(fs.readFileSync('app/static/router.js', 'utf8'));
+new vm.Script(fs.readFileSync('app/static/dashboard.js', 'utf8'));
+new vm.Script(fs.readFileSync('app/static/research.js', 'utf8'));
+new vm.Script(fs.readFileSync('app/static/export.js', 'utf8'));
+console.log('Frontend JavaScript syntax OK');

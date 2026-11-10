@@ -1,0 +1,14 @@
+robots.txt
+sitemap.xml
+security.txt
+.well-known/security.txt
+api
+api/docs
+swagger
+swagger-ui
+openapi.json
+docs
+login
+admin
+health
+status

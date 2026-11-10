@@ -1,0 +1,64 @@
+services:
+  recon:
+    image: recontool-recon
+    build:
+      context: .
+      target: app
+      args:
+        PIP_INDEX_URL: ${BUILD_PIP_INDEX_URL:-https://pypi.org/simple}
+    ports:
+      - "127.0.0.1:8000:8000"
+    env_file: .env
+    environment:
+      WORKER_MODE: external
+      BROWSER_URL: http://browser:8001
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-recon-internal}
+    volumes:
+      - recon-data:/data
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  worker:
+    image: recontool-recon
+    command: [python, -m, app.worker]
+    env_file: .env
+    environment:
+      WORKER_MODE: external
+      BROWSER_URL: http://browser:8001
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-recon-internal}
+    volumes:
+      - recon-data:/data
+    depends_on:
+      recon:
+        condition: service_healthy
+      browser:
+        condition: service_healthy
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 20s
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+  browser:
+    build:
+      context: .
+      target: browser
+    environment:
+      BROWSER_TOKEN: ${BROWSER_TOKEN:-recon-internal}
+    shm_size: 256mb
+    init: true
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  recon-data:

@@ -1,0 +1,21 @@
+id: recon-technology-header
+info:
+  name: Technology response header
+  author: ReconTool
+  severity: info
+  description: Informational fingerprint; not a confirmed vulnerability.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    redirects: false
+    matchers:
+      - type: regex
+        part: header
+        regex:
+          - '(?im)^(server|x-powered-by): .+'
+    extractors:
+      - type: regex
+        part: header
+        regex:
+          - '(?im)^(server|x-powered-by): .+'

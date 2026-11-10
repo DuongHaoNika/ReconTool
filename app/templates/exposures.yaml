@@ -1,0 +1,26 @@
+id: recon-directory-listing
+info:
+  name: Possible directory listing
+  author: ReconTool
+  severity: low
+  description: Requires manual verification of exposed content and program policy.
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/"
+    redirects: false
+    matchers-condition: and
+    matchers:
+      - type: status
+        status: [200]
+      - type: word
+        part: body
+        words:
+          - '<title>Index of /'
+          - 'Parent Directory'
+        condition: and
+    extractors:
+      - type: regex
+        part: body
+        regex:
+          - '<title>Index of /[^<]*</title>'
