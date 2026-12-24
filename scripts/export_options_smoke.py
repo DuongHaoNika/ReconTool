@@ -36,7 +36,7 @@ with sync_playwright() as p:
                 break
     assert job, 'No saved subdomain data available'
     page.locator('.sidebar a[href="/history"]').click()
-    page.locator('#history').select_option(job['id'])
+    page.locator('#history-rows a.history-job-link[href="/results/' + job['id'] + '"]').click()
     expect(page.locator('#rows tr')).to_have_count(len(job['results']))
     ranks = ['web_alive', 'dns_only', 'not_checked', 'unresolved', 'dns_error', 'blocked_private_ip', 'out_of_scope', 'error']
     expected = sorted(job['results'], key=lambda r: (-(ranks.index(r['status']) if r['status'] in ranks else len(ranks)), r['hostname']))

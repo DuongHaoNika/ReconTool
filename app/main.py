@@ -5,6 +5,7 @@ import json
 import os
 import secrets
 import sqlite3
+import time
 import uuid
 import shutil
 from contextlib import asynccontextmanager, contextmanager
@@ -21,10 +22,12 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.scanner import MAX_HOSTS, discover, hostname, in_scope, inspect_host
 from app.policy import Program, Scope
 from app.pipeline import compare, run_pipeline
+from app.runstate import DEFAULT_SCOPE, Checkpoint, estimate
 from app.toolrunner import capabilities
 from app.dashboard import build_dashboard
 from app.research import triage
 from app.advanced import asset_discovery
+from app import telegram
 from app.burp import MAX_IMPORT, import_issues, burp_targets
 from app.exporting import STATUSES, STATUS_LABELS, LABELS, DEFAULT_FIELDS, filter_status, sorted_rows
 
@@ -201,13 +204,20 @@ async def execute(job, discover_request=None, hosts=None, shodan=False):
     async with scan_lock:
         try:
             job['status'] = 'running'
-            job['phase'] = 'discovery' if discover_request else 'check'
+            resuming = bool(job.pop('resume', False)) and bool(job.get('run'))
+            if not resuming:
+                job['run'] = {'started_at': datetime.now(timezone.utc).isoformat(), 'discovered': not discover_request}
+                Checkpoint(DATA, job['id']).reset()
+            discovering = discover_request and not job['run']['discovered']
+            job['phase'] = 'discovery' if discovering else 'check'
             save(job)
             previous = previous_job(job)
             if job.get('program_id'):
                 job['scope'] = record('programs', job['program_id'])
             scope = Scope(job['scope']) if job.get('scope') else None
-            if discover_request:
+            if discovering:
+                # Discovery is quick and passive, so an interrupted one simply starts over.
+                job['stages'] = []
                 rows, warnings = await discover(job['domain'], [s for s in discover_request.sources if s != 'amass'])
                 by_name = {r['hostname']: r for r in rows}
                 for h in discover_request.manual_hosts:
@@ -223,29 +233,42 @@ async def execute(job, discover_request=None, hosts=None, shodan=False):
                 save(job)
                 if scope and ('amass' in discover_request.sources or discover_request.discovery_tools):
                     await asset_discovery(job, discover_request, save, DATA, lambda: is_cancelled(job['id']))
+                job['run']['discovered'] = True
             should_check = not discover_request or discover_request.check_alive
             selected = set(hosts) if hosts is not None else {r['hostname'] for r in job['results']}
             targets = [(i, row) for i, row in enumerate(job['results']) if row['hostname'] in selected and (not scope or scope.allows_host(row['hostname']))] if should_check else []
-            job['progress'] = {'done': 0, 'total': len(targets)}
+            done_before = [i for i, row in targets if resuming and row.get('checked_at') and row['checked_at'] >= job['run']['started_at']]
+            job['progress'] = {'done': len(done_before), 'total': len(targets)}
+            job['check_started_at'], job['check_offset'] = datetime.now(timezone.utc).isoformat(), len(done_before)
+            job['estimate'] = estimate(len(targets) or len(selected), job.get('options', {}), job.get('scope') or DEFAULT_SCOPE, check=bool(targets))
+            skip = set(done_before)
             job['phase'] = 'check'
             save(job)
             sem = asyncio.Semaphore(1 if scope else max(1, min(50, int(os.getenv('CONCURRENCY', '10')))))
-            cache = {}
+            cache, saved_at = {}, 0
 
             async def check(i, row):
+                nonlocal saved_at
                 async with sem:
                     try:
                         job['results'][i] = await inspect_host(row, shodan, cache, scope) if scope else await inspect_host(row, shodan, cache)
                     except Exception as exc:
                         job['results'][i] = {**row, 'status': 'error', 'errors': [type(exc).__name__]}
                     job['progress']['done'] += 1
-                    save(job)
+                    # Each save writes the whole session, so do it on a timer instead of once per host.
+                    if time.monotonic() - saved_at >= 2:
+                        save(job)
+                        saved_at = time.monotonic()
 
-            await asyncio.gather(*(check(i, row) for i, row in targets))
+            await asyncio.gather(*(check(i, row) for i, row in targets if i not in skip))
+            if targets:
+                live = sum(job['results'][i]['status'] in ('web_alive', 'dns_only') for i, _ in targets)
+                job['estimate'] = estimate(len(targets), job.get('options', {}), job.get('scope') or DEFAULT_SCOPE, live=live)
+            save(job)
             if scope and any(job.get('options', {}).get(name) for name in ('dnsx', 'httpx', 'gau', 'katana', 'screenshots', 'nuclei', 'ffuf', 'ports', 'javascript', 'verify', 'triage', 'arjun')):
                 await run_pipeline(job, [r for r in job['results'] if r['hostname'] in selected], save, DATA, lambda: is_cancelled(job['id']))
             compare(job, previous)
-            job['status'] = 'partial' if any(s['status'] == 'failed' for s in job.get('stages', [])) else 'completed'
+            job['status'] = 'partial' if any(s['status'] in ('failed', 'partial') for s in job.get('stages', [])) else 'completed'
             job['phase'] = 'finished'
         except asyncio.CancelledError:
             job['status'] = 'cancelled' if is_cancelled(job['id']) else 'interrupted'
@@ -267,6 +290,7 @@ def root():
 @app.get('/history')
 @app.get('/connections')
 @app.get('/results/{job_id}')
+@app.get('/results/{job_id}/map')
 @app.get('/results/{job_id}/gallery')
 @app.get('/results/{job_id}/endpoints')
 @app.get('/results/{job_id}/findings')
@@ -285,7 +309,7 @@ def health():
 def config():
     heartbeat = DATA / 'worker-heartbeat'
     import time
-    return {'securitytrails': bool(os.getenv('SECURITYTRAILS_API_KEY')), 'shodan': bool(os.getenv('SHODAN_API_KEY')), 'max_hosts': MAX_HOSTS, 'tools': capabilities(), 'screenshots': bool(os.getenv('BROWSER_URL') or shutil.which('chromium') or os.getenv('CHROMIUM_PATH')), 'worker_mode': os.getenv('WORKER_MODE', 'embedded'), 'worker_online': os.getenv('WORKER_MODE') != 'external' or heartbeat.exists() and time.time() - heartbeat.stat().st_mtime < 20}
+    return {'telegram': {'token': bool(telegram.token()), 'chat': bool(telegram.chat_id())}, 'securitytrails': bool(os.getenv('SECURITYTRAILS_API_KEY')), 'shodan': bool(os.getenv('SHODAN_API_KEY')), 'max_hosts': MAX_HOSTS, 'tools': capabilities(), 'screenshots': bool(os.getenv('BROWSER_URL') or shutil.which('chromium') or os.getenv('CHROMIUM_PATH')), 'worker_mode': os.getenv('WORKER_MODE', 'embedded'), 'worker_online': os.getenv('WORKER_MODE') != 'external' or heartbeat.exists() and time.time() - heartbeat.stat().st_mtime < 20}
 
 
 @app.get('/api/jobs')
@@ -431,9 +455,60 @@ async def drive(job, discover_request=None, hosts=None, shodan=False):
         job['status'] = 'cancelled' if is_cancelled(job['id']) else 'interrupted'
         save(job)
         if job['status'] == 'interrupted':
+            job['resume_on_start'] = True
+            save(job)
             raise
     finally:
         active_tasks.pop(job['id'], None)
+    await telegram.notify_job(job)
+
+
+def prepare_resume(job):
+    """Queue a stopped job so execute() skips discovery, hosts and stages that already finished."""
+    if not job.get('request') and job.get('action') != 'check':
+        job['action'], job['selection'] = 'check', None
+    if not job.get('run'):
+        # Sessions from before checkpoints: keep every host that was ever checked.
+        job['run'] = {'started_at': '', 'discovered': bool(job['results'])}
+        Checkpoint(DATA, job['id']).reset()
+    job['scope'] = job.get('scope') or {'include': [job['domain'], '*.' + job['domain']], **DEFAULT_SCOPE}
+    job['resume'], job['status'], job['warnings'], job['stage_progress'] = True, 'queued', [], None
+    job.pop('resume_on_start', None)
+
+
+@app.post('/api/jobs/{job_id}/resume', status_code=202)
+async def resume_job(job_id: str):
+    job = get_job(job_id)
+    if job['status'] not in ('interrupted', 'cancelled', 'failed', 'partial'):
+        raise HTTPException(409, 'Chỉ chạy tiếp được phiên bị dừng, gián đoạn, lỗi hoặc hoàn tất một phần')
+    if sum(get_job_status()) >= 10:
+        raise HTTPException(429, 'Hàng đợi đầy')
+    with connection() as conn:
+        conn.execute('DELETE FROM controls WHERE id=?', (job_id,))
+    prepare_resume(job)
+    job['auto_resumes'] = 0
+    save(job)
+    if os.getenv('WORKER_MODE') != 'external':
+        request = ScanRequest(**job['request']) if job.get('action') != 'check' else None
+        schedule(drive(job, request, job.get('selection'), job.get('check_shodan', (job.get('request') or {}).get('shodan', False))))
+    return job
+
+
+@app.post('/api/telegram/test')
+async def test_telegram():
+    if not telegram.configured():
+        raise HTTPException(422, 'Cần TELEGRAM_BOT_TOKEN và TELEGRAM_CHAT_ID trong .env')
+    try:
+        await telegram.send('✅ ReconTool đã kết nối Telegram.', attempts=1)
+    except telegram.TelegramError as exc:
+        raise HTTPException(502, f'Telegram: {exc}')
+    return {'sent': True}
+
+
+@app.get('/api/estimate')
+def estimate_scan(hosts: int = Query(default=100, ge=1, le=MAX_HOSTS), tools: str = '', max_urls: int = Query(default=100, ge=1, le=1000), nuclei_profile: str = 'technology', check: bool = True, program_id: str | None = None):
+    scope = record('programs', program_id) if program_id else DEFAULT_SCOPE
+    return estimate(hosts, {**{name: True for name in tools.split(',') if name}, 'max_urls': max_urls, 'nuclei_profile': nuclei_profile}, scope, check)
 
 
 @app.post('/api/jobs/{job_id}/cancel')

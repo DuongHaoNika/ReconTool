@@ -47,7 +47,7 @@ Content-Type: application/xml
 
 ## Giao diện
 
-Phông **Be Vietnam Pro**, Regular/SemiBold, phục vụ từ `/static/fonts/`, có giấy phép OFL đi kèm. Không gọi Google Fonts/CDN lúc dùng ứng dụng. Màu indigo/slate, thẻ và điều hướng mới dùng chung Sáng/Tối; bảng URL giữ tỷ lệ 50% đã yêu cầu. Màn hình nhỏ vẫn cuộn bảng ngang bên trong khung.
+Phông **JetBrains Mono**, Light (nhấn mạnh dùng Medium), phục vụ từ `/static/fonts/`, có giấy phép OFL đi kèm. Không gọi Google Fonts/CDN lúc dùng ứng dụng. Màu indigo/slate, thẻ và điều hướng mới dùng chung Sáng/Tối; bảng URL giữ tỷ lệ 50% đã yêu cầu. Màn hình nhỏ vẫn cuộn bảng ngang bên trong khung.
 
 ## Tham khảo upstream và phiên bản
 

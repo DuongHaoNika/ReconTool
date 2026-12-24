@@ -47,8 +47,9 @@
     const maximum=Math.max(1,...data.technologies.map(t=>t.hosts));
     $('home-technologies').innerHTML=data.technologies.length?data.technologies.map(t=>`<div class="dash-tech"><div><span title="${esc(t.name)}">${esc(t.name)}</span><b>${number(t.hosts)}</b></div><div class="dash-tech-track"><span style="width:${t.hosts/maximum*100}%"></span></div></div>`).join(''):'<p class="home-chart-empty">Chưa có dữ liệu công nghệ.</p>';
     $('home-severity').innerHTML=['critical','high','medium','low','info'].map(s=>`<span class="dash-severity ${s}"><b>${number(data.severity[s])}</b>${esc(s)}</span>`).join('');
-    $('home-service-state').textContent=(data.services.worker_online?'● Worker sẵn sàng':'○ Worker chưa sẵn sàng')+' · Kết nối →';
+    $('home-service-state').textContent=(data.services.worker_online?'● Worker sẵn sàng':'○ Worker chưa sẵn sàng');
     activity();distribution();
+    window.MapUI?.home(data.recent_jobs,api);
   }
   async function load(){
     const version=++request;$('home-refresh').disabled=true;$('home-error').hidden=true;

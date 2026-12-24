@@ -74,9 +74,10 @@ async def asset_discovery(job, request, save, data_dir, cancelled):
 
     async def amass(details):
         output = work / 'amass.txt'
+        # amass stops itself at -timeout and then writes its results; killing it at the same second always lost that race.
         output.unlink(missing_ok=True)
         try:
-            await run_tool('amass', ['enum', '-passive', '-d', job['domain'], '-nocolor', '-rf', ROOT / 'wordlists/resolvers.txt', '-trf', ROOT / 'wordlists/resolvers.txt', '-rqps', scope.rate, '-trqps', scope.rate, '-dns-qps', scope.rate, '-timeout', max(1, math.floor(request.timeout / 60)), '-dir', work / 'amass-db', '-o', output], timeout=request.timeout, cwd=work)
+            await run_tool('amass', ['enum', '-passive', '-d', job['domain'], '-nocolor', '-rf', ROOT / 'wordlists/resolvers.txt', '-trf', ROOT / 'wordlists/resolvers.txt', '-rqps', scope.rate, '-trqps', scope.rate, '-dns-qps', scope.rate, '-timeout', max(1, math.floor(request.timeout / 60)), '-dir', work / 'amass-db', '-o', output], timeout=request.timeout + 60, cwd=work)
         finally:
             tokens = re.findall(r'\b(?:[a-zA-Z0-9-]+\.)+[A-Za-z]{2,63}\b', '\n'.join(lines(output)))
             names = allowed_names(tokens, job['domain'], scope)
@@ -123,7 +124,7 @@ async def asset_discovery(job, request, save, data_dir, cancelled):
         if not candidates:
             return 0
         try:
-            await run_tool('puredns', ['resolve', candidate_file, '--resolvers', ROOT / 'wordlists/resolvers.txt', '--resolvers-trusted', ROOT / 'wordlists/resolvers.txt', '--rate-limit', scope.rate, '--rate-limit-trusted', scope.rate, '--threads', '1', '--wildcard-tests', '2', '--write', output, '--write-wildcards', wildcards], timeout=request.timeout, cwd=work)
+            await run_tool('puredns', ['resolve', candidate_file, '--resolvers', ROOT / 'wordlists/resolvers.txt', '--resolvers-trusted', ROOT / 'wordlists/resolvers.txt', '--rate-limit', scope.rate, '--rate-limit-trusted', scope.rate, '--threads', '1', '--wildcard-tests', '2', '--write', output, '--write-wildcards', wildcards], timeout=max(request.timeout, len(candidates) * 3 / scope.rate + 60), cwd=work)
         finally:
             resolved = sorted(set(allowed_names(lines(output), job['domain'], scope)) & candidates)
             add(resolved, 'puredns')

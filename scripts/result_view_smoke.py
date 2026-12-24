@@ -31,7 +31,7 @@ with sync_playwright() as p:
     host = os.getenv('CHECK_HOST') or candidate['selection'][0]
     endpoints = [r for r in candidate['endpoints'] if (r.get('hostname') or urlsplit(r['url']).hostname) == host]
     page.locator('.sidebar a[href="/history"]').click()
-    page.locator('#history').select_option(candidate['id'])
+    page.locator('#history-rows a.history-job-link[href="/results/' + candidate['id'] + '"]').click()
     result = page.locator('.result-open[data-host="' + host + '"]')
     expect(result).to_be_visible()
     expect(result.locator('..')).to_contain_text(f'{len(endpoints)} endpoint')

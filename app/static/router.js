@@ -9,7 +9,7 @@
     if (parts.length === 1 && ['home','subdomains','history','connections'].includes(parts[0])) return {page:parts[0],path:url.pathname,query:url.searchParams};
     if (parts[0] === 'results' && /^[a-zA-Z0-9_-]+$/.test(parts[1] || '')) {
       if (parts.length === 2) return {page:'results',job:parts[1],tab:'assets',path:url.pathname,query:url.searchParams};
-      if (parts.length === 3 && ['gallery','endpoints','findings','changes'].includes(parts[2])) return {page:'results',job:parts[1],tab:parts[2],path:url.pathname,query:url.searchParams};
+      if (parts.length === 3 && ['map','gallery','endpoints','findings','changes'].includes(parts[2])) return {page:'results',job:parts[1],tab:parts[2],path:url.pathname,query:url.searchParams};
       if (parts.length === 4 && parts[2] === 'subdomains') {
         try { return {page:'host',job:parts[1],host:decodeURIComponent(parts[3]),path:url.pathname,query:url.searchParams}; } catch (_) {}
       }
@@ -25,11 +25,11 @@
   function showPage(page) {
     views.forEach(name => $(name + '-page').hidden = name !== page);
     document.querySelectorAll('.sidebar .nav').forEach(a => {
-      const active = a.getAttribute('href') === '/' + (['results','host'].includes(page) ? 'subdomains' : page);
+      const active = a.getAttribute('href') === '/' + (['results','host'].includes(page) ? 'history' : page);
       a.classList.toggle('active',active);
       if (active) a.setAttribute('aria-current','page'); else a.removeAttribute('aria-current');
     });
-    const title = {home:'Trang chủ',subdomains:'Subdomain',history:'Lịch sử',connections:'Kết nối',results:'Kết quả',host:'Kết quả subdomain'}[page];
+    const title = {home:'Tổng quan',subdomains:'Quét mới',history:'Phiên quét',connections:'Kết nối',results:'Kết quả',host:'Kết quả subdomain'}[page];
     $('page-title').textContent = title;
     document.title = title + ' · ReconTool';
     movePipeline(page);
@@ -42,7 +42,7 @@
     if (previous?.job !== route.job || previous?.host !== route.host) $('host-export-status').hidden = true;
     showPage(route.page);
     deps.clearError();
-    $('breadcrumbs').innerHTML = ['results','host'].includes(route.page) ? `<a data-route href="/history">Lịch sử</a><span>/</span><a data-route href="${resultURL(route.job)}">Phiên ${esc(route.job.slice(0,8))}</a>${route.page==='host' ? '<span>/</span><strong>' + esc(route.host) + '</strong>' : ''}` : '';
+    $('breadcrumbs').innerHTML = ['results','host'].includes(route.page) ? `<a data-route href="/history">Phiên quét</a><span>/</span><a data-route href="${resultURL(route.job)}">Phiên ${esc(route.job.slice(0,8))}</a>${route.page==='host' ? '<span>/</span><strong>' + esc(route.host) + '</strong>' : ''}` : '';
     $('breadcrumbs').hidden = !['results','host'].includes(route.page);
     if (route.page === 'connections') {
       const next = route.query.get('next');
@@ -63,11 +63,11 @@
       $('host-page-content').innerHTML = '';
     }
     try {
+      if (route.page === 'results') window.ReconPanel.setTab(route.tab);
       if (deps.getJob()?.id !== route.job) await deps.loadJob(route.job);
       if (version !== serial) return;
       document.querySelector('#results-page .results').hidden = false;
       if (route.page === 'results') {
-        window.ReconPanel.setTab(route.tab);
         if (route.query.has('host')) $('search').value = route.query.get('host');
       }
       deps.render();
@@ -93,7 +93,8 @@
     const term = $('history-search').value.toLowerCase(), status = $('history-filter').value;
     const rows = jobs.filter(j => (!status || j.status === status) && j.domain.toLowerCase().includes(term));
     const labels = {queued:'Đang đợi',running:'Đang chạy',completed:'Hoàn tất',partial:'Một phần',failed:'Lỗi',cancelled:'Đã dừng',interrupted:'Gián đoạn'};
-    $('history-rows').innerHTML = rows.map(j => `<tr><td><a data-route class="history-job-link" href="${resultURL(j.id)}">${esc(j.domain)}</a><span class="host-meta">${esc(j.id.slice(0,8))}</span></td><td>${esc(labels[j.status] || j.status)}</td><td>${esc(new Date(j.created_at).toLocaleString('vi-VN'))}</td><td>${j.result_count ?? '—'}</td><td>${j.endpoint_count ?? '—'}</td><td><a data-route class="button secondary compact" href="${resultURL(j.id)}">Mở kết quả ↗</a></td></tr>`).join('');
+    const tones = {queued:'pending',running:'pending',completed:'success',partial:'pending',failed:'danger'};
+    $('history-rows').innerHTML = rows.map(j => `<tr><td><a data-route class="history-job-link" href="${resultURL(j.id)}">${esc(j.domain)}</a><span class="host-meta">${esc(j.id.slice(0,8))}</span></td><td><span class="badge ${tones[j.status] || 'neutral'}">${esc(labels[j.status] || j.status)}</span></td><td>${esc(new Date(j.created_at).toLocaleString('vi-VN'))}</td><td>${j.result_count ?? '—'}</td><td>${j.endpoint_count ?? '—'}</td><td><a data-route class="button secondary compact" href="${resultURL(j.id)}">Mở kết quả ↗</a></td></tr>`).join('');
     $('history-empty').hidden = !!rows.length;
   }
   function authLink() {
@@ -115,9 +116,6 @@
     $('subdomains-page').append(layout);
     $('results-page').append(document.querySelector('.results'));
     $('connections-page').prepend($('connections'));
-    $('history-page').prepend($('history-panel'));
-    $('scan').insertBefore($('scan-pipeline-slot'),$('start-scan'));
-    $('history').addEventListener('change',()=>{if($('history').value)navigate(resultURL($('history').value));});
     $('history-refresh').addEventListener('click',()=>deps.loadHistory().catch(deps.onError));
     $('host-recheck').addEventListener('click',()=>{if(route?.host)deps.checkHosts([route.host]);});
     $('host-export').addEventListener('click',exportHost);

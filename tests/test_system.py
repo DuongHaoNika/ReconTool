@@ -45,7 +45,7 @@ def test_page_routes_and_refresh(client):
     root = client.get('/', follow_redirects=False)
     assert root.status_code == 307
     assert root.headers['location'] == '/home'
-    for path in ('/home', '/subdomains', '/history', '/connections', '/results/test', '/results/test/endpoints', '/results/test/findings', '/results/test/gallery', '/results/test/changes', '/results/test/subdomains/api.example.com'):
+    for path in ('/home', '/subdomains', '/history', '/connections', '/results/test', '/results/test/endpoints', '/results/test/findings', '/results/test/map', '/results/test/gallery', '/results/test/changes', '/results/test/subdomains/api.example.com'):
         response = client.get(path)
         assert response.status_code == 200, path
         assert '/static/router.js' in response.text
