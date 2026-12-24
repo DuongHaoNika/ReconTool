@@ -105,6 +105,26 @@ def test_execution_selected_only(client, monkeypatch):
     assert saved['progress'] == {'done': 1, 'total': 1}
 
 
+def test_delete_job_removes_data_but_never_an_active_scan(client):
+    job = seed()
+    runs = main.DATA / 'runs'
+    for name in (job['id'], 'other'):
+        (runs / name).mkdir(parents=True)
+        (runs / name / 'shot.png').write_bytes(b'x')
+    for status in ('queued', 'running'):
+        main.save({**job, 'status': status})
+        assert client.delete('/api/jobs/' + job['id']).status_code == 409
+        assert (runs / job['id'] / 'shot.png').exists()
+    main.save({**job, 'status': 'cancelled'})
+    with main.connection() as conn:
+        conn.execute('INSERT INTO controls VALUES (?)', (job['id'],))
+    assert client.delete('/api/jobs/' + job['id']).status_code == 204
+    assert client.get('/api/jobs/' + job['id']).status_code == 404
+    assert client.delete('/api/jobs/' + job['id']).status_code == 404
+    assert not (runs / job['id']).exists() and (runs / 'other' / 'shot.png').exists()
+    assert not main.is_cancelled(job['id'])
+
+
 def test_private_ip_blocked(monkeypatch):
     async def resolve(self, host, record, **kwargs):
         return ['127.0.0.1'] if record == 'A' else []

@@ -511,6 +511,22 @@ def estimate_scan(hosts: int = Query(default=100, ge=1, le=MAX_HOSTS), tools: st
     return estimate(hosts, {**{name: True for name in tools.split(',') if name}, 'max_urls': max_urls, 'nuclei_profile': nuclei_profile}, scope, check)
 
 
+@app.delete('/api/jobs/{job_id}', status_code=204)
+def delete_job(job_id: str):
+    get_job(job_id)
+    with connection() as conn:
+        # Checked inside the DELETE so a scan that starts meanwhile is never removed under the worker.
+        removed = conn.execute("DELETE FROM jobs WHERE id=? AND json_extract(body,'$.status') NOT IN ('queued','running')", (job_id,)).rowcount
+        if removed:
+            conn.execute('DELETE FROM controls WHERE id=?', (job_id,))
+    if not removed:
+        raise HTTPException(409, 'Phiên đang chạy hoặc đang đợi. Bấm Dừng trước khi xóa.')
+    runs = (DATA / 'runs').resolve()
+    folder = (runs / job_id).resolve()
+    if folder.parent == runs:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 @app.post('/api/jobs/{job_id}/cancel')
 async def cancel_job(job_id: str):
     job = get_job(job_id)

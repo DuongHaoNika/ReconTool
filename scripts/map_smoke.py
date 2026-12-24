@@ -21,10 +21,13 @@ def fixture():
             'scan_findings': [{'name': '<img src=x onerror=alert(1)>', 'template_id': 't', 'url': 'https://api.example.com/', 'severity': 'low', 'evidence': []}]}
 
 
-def mock(page, job):
+def mock(page, job, deleted=None):
     def route_api(route):
         path = route.request.url.split('/api/', 1)[1]
         if path == 'config': route.fulfill(json={'securitytrails': False, 'shodan': False, 'max_hosts': 2000, 'tools': {}, 'screenshots': False})
+        elif route.request.method == 'DELETE':
+            deleted.append(path)
+            route.fulfill(status=409, json={'detail': 'Phiên đang chạy'}) if len(deleted) == 1 else route.fulfill(status=204)
         elif path in ('programs', 'schedules', 'jobs'): route.fulfill(json=[])
         else: route.fulfill(json=job)
     page.route('**/api/**', route_api)
@@ -34,12 +37,12 @@ def run():
     with sync_playwright() as p:
         browser = p.chromium.launch(channel='msedge', headless=True)
         page = browser.new_page(viewport={'width': 1440, 'height': 900}, reduced_motion='reduce')
-        errors, job, resumed = [], fixture(), []
+        errors, job, resumed, deleted = [], fixture(), [], []
         page.on('request', lambda request: resumed.append(request.method) if request.url.endswith('/api/jobs/map-test/resume') else None)
         page.on('pageerror', lambda error: errors.append(str(error)))
         # A new scan has no hosts yet; opening the map then must not break it for later.
         rows, job['results'] = job['results'], []
-        mock(page, job)
+        mock(page, job, deleted)
         page.goto(BASE + '/results/map-test/map')
         expect(page.locator('#map-fallback')).to_have_text('Chưa có host nào để hiển thị.')
         page.locator('#map-group').select_option('ip')
@@ -119,6 +122,20 @@ def run():
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
         page.screenshot(path=str(ARTIFACTS / 'map-mobile.png'), full_page=True)
 
+        # Deleting asks first, reports refusals, and leaves the removed session's URL.
+        page.set_viewport_size({'width': 1440, 'height': 900})
+        page.locator('#delete-job').click()
+        expect(page.locator('#delete-target')).to_contain_text('example.com')
+        page.locator('#delete-cancel').click()
+        assert deleted == []
+        page.locator('#delete-job').click()
+        page.locator('#delete-confirm').click()
+        expect(page.locator('#delete-error')).to_contain_text('đang chạy')
+        page.locator('#delete-confirm').click()
+        expect(page).to_have_url(BASE + '/history')
+        expect(page.locator('#delete-dialog')).to_be_hidden()
+        assert len(deleted) == 2
+
         # Without WebGL the cluster list stays usable.
         plain = browser.new_page()
         plain.on('pageerror', lambda error: errors.append(str(error)))
@@ -134,7 +151,7 @@ def run():
         expect(plain.locator('[data-map-host]')).to_have_count(7)
         assert not errors, errors
         browser.close()
-    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; no-WebGL fallback.')
+    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; delete session; no-WebGL fallback.')
 
 
 if __name__ == '__main__': run()

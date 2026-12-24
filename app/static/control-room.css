@@ -56,7 +56,7 @@ main{padding:24px 28px}
 .export-controls{display:flex;gap:8px;align-items:center}.export-controls select{max-width:130px}
 .toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px 20px}.toolbar .filters{flex:1 1 520px;padding:0;flex-wrap:nowrap}.toolbar .actions{border:0;padding:0}.toolbar .filters input{font-size:13px}#selected{display:inline}
 td{font-size:13px;padding-block:13px}.host-meta{margin-top:3px}tbody tr:last-child td{border-bottom:0}
-#history-page .history-list{margin:0}
+#history-page .history-list{margin:0}.delete-button:hover:not(:disabled){color:var(--error);background:var(--error-bg)}.delete-confirm{background:var(--error);color:var(--surface);font-weight:600}.dialog-actions{display:flex;justify-content:flex-end;gap:10px;margin-top:20px}#delete-dialog{width:min(460px,92vw)}#delete-target{margin:10px 0 0;overflow-wrap:anywhere}#delete-error{margin:14px 0 0}#history-rows td:last-child{white-space:nowrap}
 .telegram-card{margin:8px 0 28px;padding:18px;border:1px solid var(--border);border-radius:8px;background:var(--soft)}.setup-steps{margin:0;padding-left:22px;font-size:13px;line-height:1.8}.setup-steps b{font-weight:600}.setup-steps code,.setup-steps b{overflow-wrap:anywhere;color:var(--accent)}.telegram-card .button{margin-top:12px}
 
 /* Asset map */

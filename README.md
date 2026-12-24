@@ -77,6 +77,10 @@ Không chọn chương trình thì scope mặc định là domain gốc và `*.d
 - Worker khởi động lại sẽ tự chạy tiếp phiên đang chạy dở, tối đa 3 lần mỗi phiên. Phiên bạn bấm **Dừng** không tự chạy lại.
 - Thời gian ước tính (`GET /api/estimate`) chỉ để tham khảo, giả định 40% host có DNS; sau bước kiểm tra được tính lại bằng số thật.
 
+### Xóa phiên
+
+Bấm **Xóa** trong **Phiên quét** hoặc ở trang kết quả (`DELETE /api/jobs/{id}`). Dữ liệu phiên, ảnh chụp và checkpoint bị xóa vĩnh viễn. Phiên đang chạy hoặc đang đợi phải **Dừng** trước.
+
 ### Telegram
 
 1. Nhắn `/newbot` cho **@BotFather** để lấy token, đặt `TELEGRAM_BOT_TOKEN` trong `.env`, chạy `docker compose up -d`.

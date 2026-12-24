@@ -190,6 +190,32 @@
   $('checkAll').addEventListener('click',() => checkHosts(null));
   $('checkSelected').addEventListener('click',() => { if (picked.size) checkHosts([...picked]); });
   $('selectAll').addEventListener('change',event => { visibleRows().forEach(row => event.target.checked ? picked.add(row.hostname) : picked.delete(row.hostname)); render(); });
+  let deleting = null;
+  function askDelete(job, hosts) {
+    if (!job) return;
+    deleting = job.id;
+    $('delete-target').textContent = `${job.domain} · ${formatDate(job.created_at)} · ${hosts.toLocaleString('vi-VN')} hostname`;
+    $('delete-error').hidden = true; $('delete-dialog').showModal(); $('delete-cancel').focus();
+  }
+  $('delete-job').addEventListener('click',() => askDelete(current,current?.results.length || 0));
+  $('history-rows').addEventListener('click',event => {
+    const button = event.target.closest('[data-delete-job]'); if (!button) return;
+    const job = historyJobs.find(item => item.id === button.dataset.deleteJob); askDelete(job,job?.result_count || 0);
+  });
+  $('delete-cancel').addEventListener('click',() => $('delete-dialog').close());
+  $('delete-confirm').addEventListener('click',async () => {
+    const id = deleting; $('delete-confirm').disabled = true;
+    try {
+      await api('jobs/' + encodeURIComponent(id),{method:'DELETE',empty:true});
+      $('delete-dialog').close();
+      if (current?.id === id) { viewVersion++; current = null; picked.clear(); render(); }
+      // Replace the URL so Back does not return to a session that no longer exists.
+      if (window.AppRouter.current()?.job === id) window.AppRouter.navigate('/history',true);
+      await loadHistory();
+    } catch (error) {
+      if ($('delete-dialog').open) { $('delete-error').textContent = error.message; $('delete-error').hidden = false; } else showError(error);
+    } finally { $('delete-confirm').disabled = false; }
+  });
   $('history-search').addEventListener('input',()=>window.AppRouter.renderHistory(historyJobs));
   $('history-filter').addEventListener('change',()=>window.AppRouter.renderHistory(historyJobs));
   $('asset-sort').addEventListener('change',render);
