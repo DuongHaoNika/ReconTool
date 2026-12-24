@@ -35,7 +35,7 @@ with sync_playwright() as p:
     expect(page.locator('.discovery-tool[value=dnsgen]')).to_be_enabled()
     expect(page.locator('.tool[value=arjun]')).to_be_enabled()
     page.evaluate('document.fonts.ready')
-    assert page.evaluate("document.fonts.check('13px \"Be Vietnam Pro\"')")
+    assert page.evaluate("document.fonts.check('300 13px \"JetBrains Mono\"', 'Tiếng Việt')")
     candidate, host = None, None
     jobs = page.request.get(base + '/api/jobs', headers=headers).json()
     for summary in jobs:
@@ -59,7 +59,7 @@ with sync_playwright() as p:
     report = next(r['research'] for r in result['results'] if r['hostname'] == host)
     assert report['endpoint_count'] == sum(urlsplit(r['url']).hostname == host for r in candidate['endpoints'])
     page.locator('.sidebar a.nav[href="/history"]').click()
-    page.locator('#history').select_option(job_id)
+    page.locator('#history-rows a.history-job-link[href="/results/' + job_id + '"]').click()
     page.locator(f'.result-open[data-host="{host}"]').click()
     expect(page.locator('.research-summary')).to_contain_text(str(report['priority_score']))
     page.locator('#host-page-content [data-analyze-host]').click()

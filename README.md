@@ -10,7 +10,7 @@ Copy-Item .env.example .env
 docker compose up -d --build
 ```
 
-Mở http://localhost:8000. Nếu máy chủ yêu cầu token, nhập `APP_TOKEN` trong **Kết nối dữ liệu → Access token → Kết nối lại**. API key SecurityTrails/Shodan cấu hình trong `.env`, không gửi về trình duyệt. Access token chỉ giữ trong bộ nhớ trang; lựa chọn giao diện lưu riêng trong localStorage.
+Mở http://localhost:8000. Nếu Docker báo `ports are not available` (Windows giữ cổng 8000), đặt `RECON_PORT=18000` trong `.env`, chạy lại `docker compose up -d` và mở http://localhost:18000. Nếu máy chủ yêu cầu token, nhập `APP_TOKEN` trong **Kết nối dữ liệu → Access token → Kết nối lại**. API key SecurityTrails/Shodan cấu hình trong `.env`, không gửi về trình duyệt. Access token chỉ giữ trong bộ nhớ trang; lựa chọn giao diện lưu riêng trong localStorage.
 
 ## Các trang và URL
 
@@ -21,11 +21,22 @@ Mở http://localhost:8000. Nếu máy chủ yêu cầu token, nhập `APP_TOKEN
 | `/history` | Lịch sử, tìm/lọc phiên và mở kết quả |
 | `/connections` | Nhập token, xem API key đã cấu hình và trạng thái công cụ/dịch vụ |
 | `/results/{job_id}` | Tài sản và tiến độ của một phiên |
+| `/results/{job_id}/map` | Phân tích phiên: tín hiệu, bản đồ 3D và biểu đồ |
 | `/results/{job_id}/endpoints` | Endpoint của phiên |
 | `/results/{job_id}/findings` | Findings của phiên |
 | `/results/{job_id}/gallery` | Ảnh của phiên |
 | `/results/{job_id}/changes` | Thay đổi giữa các phiên |
 | `/results/{job_id}/subdomains/{hostname}` | Kết quả của một subdomain |
+
+Thanh điều hướng có bốn mục: **Quét mới** (`/subdomains`), **Tổng quan** (`/home`), **Phiên quét** (`/history` và mọi trang kết quả), **Kết nối** (`/connections`, kèm trạng thái máy chủ).
+
+**Phân tích** giúp chọn host nên xem trước:
+
+- **Tín hiệu:** finding, CNAME treo, CVE theo IP, lộ IP nội bộ, tên quản trị/thử nghiệm, 401/403, 5xx, tham số, tài sản mới, chỉ có HTTP. Mỗi tín hiệu có trọng số trong `app/static/insights.js`; điểm chỉ là gợi ý thứ tự, không phải lỗ hổng đã xác nhận. Điểm này tính trên trình duyệt và tách biệt với điểm của bước Ưu tiên / tham số.
+- **Bản đồ:** mặc định xem theo mức ưu tiên (cao, to và gần tâm là nên xem trước; mỗi múi là một lý do). Có thể chuyển sang cụm IP, CNAME hoặc công nghệ. Host không phân giải và không có tín hiệu được ẩn sẵn.
+- **Biểu đồ:** phễu khám phá, mã HTTP, loại host, IP dùng chung, công nghệ, nguồn. Bấm một cột để lọc bản đồ, danh sách và các biểu đồ còn lại.
+
+Danh sách và biểu đồ dùng được bằng bàn phím và khi trình duyệt không có WebGL. Three.js 0.180.0 nằm trong `app/static/vendor/three`, chỉ tải khi cần. Kiểm tra logic: `node --test tests/insights.test.mjs`; kiểm tra giao diện: `python scripts/map_smoke.py`.
 
 Trang gốc `/` chuyển đến `/home`. Có thể copy URL, mở tab mới, tải lại trực tiếp hoặc dùng Back/Forward. Điều hướng nội bộ giữ token trong bộ nhớ trang; tải lại/mở tab mới cần nhập token nếu máy chủ yêu cầu. Khi mở URL được chia sẻ rồi đến Kết nối để nhập token, hệ thống quay lại URL ban đầu sau khi kết nối thành công. Chuyển trang chỉ đọc dữ liệu đã lưu, không tự khởi chạy quét.
 
@@ -52,10 +63,29 @@ Bản nâng cấp recon bổ sung JS/Forms, URL HEAD, TCP ports và Ưu tiên/th
 Cột **Kết quả** trên mỗi dòng tóm tắt số phản hồi HTTP, endpoint, findings và ảnh của đúng hostname đó. Bấm **Xem kết quả** để mở trang riêng của subdomain, xem DNS/CNAME, HTTP, công nghệ, endpoint, findings, ảnh và lỗi. Khi kiểm tra một hostname, hệ thống chuyển tới trang đó và tự cập nhật khi job chạy. Trạng thái/count của các bước pipeline thuộc lượt kiểm tra gần nhất; giao diện ghi rõ nếu lượt đó gồm nhiều hostname hoặc không bao gồm hostname đang xem. Dữ liệu hiển thị có thể gồm kết quả đã lưu từ lượt trước, kèm thời điểm kiểm tra.
 
 Trang kết quả subdomain có nút **Xuất subdomain**, chọn toàn bộ kết quả hoặc Endpoints/Findings/Thay đổi và định dạng XLSX/TXT/PDF/JSON/CSV. Backend lọc theo hostname (query `host` trên API export), trả 404 nếu hostname không có trong phiên. Báo cáo không gộp dữ liệu hostname khác hoặc count của các bước chạy chung. XLSX/JSON giữ các dataset liên quan; TXT/CSV/PDF ở chế độ toàn bộ kết quả cũng kèm endpoint/findings/thay đổi. Ảnh vẫn lưu riêng. Cột URL trong bảng endpoint của subdomain chiếm 50%; màn hình nhỏ có thể cuộn ngang.
-6. **Quét mới** tạo phiên mới cho cùng domain để so sánh với phiên hoàn tất trước đó. Kiểm tra lại trong phiên cũ vẫn cập nhật phiên đó.
+6. **Quét lại** tạo phiên mới cho cùng domain để so sánh với phiên hoàn tất trước đó. Kiểm tra lại trong phiên cũ vẫn cập nhật phiên đó.
 7. Đặt lịch 6h/24h/7 ngày từ chương trình đã chọn. Lịch tự động chỉ dành cho recon; Nuclei/ffuf chạy thủ công. Có thể xóa lịch trong giao diện.
 
 Không chọn chương trình thì scope mặc định là domain gốc và `*.domain`, cổng 80/443, tốc độ 2 request/s. Không tự tải scope từ Bugcrowd/Intigriti; nhập quy tắc từ brief bạn được quyền truy cập. Chỉ kiểm tra tài sản được phép.
+
+### Phiên dài và chạy tiếp
+
+- `dnsx`, `httpx`, `gau`, `katana`, `nuclei` và `ffuf` chạy theo lô nhỏ, lưu sau mỗi lô. Lô hết giờ vẫn giữ phần đã có; phần chưa xong được ghi ở trạng thái **một phần**.
+- **Timeout / lô** là mức tối thiểu cho mỗi lần gọi công cụ. Lô lớn tự được cấp thêm thời gian theo số host và tốc độ của chương trình. Tốc độ request không đổi. Riêng `katana` dành tối đa 60 giây mỗi trang, `gau` tối đa 90 giây mỗi host.
+- `httpx` bỏ qua host không có DNS. Số host bỏ qua ghi trong chi tiết của bước.
+- **Chạy tiếp** (`POST /api/jobs/{id}/resume`) dùng cho phiên gián đoạn, đã dừng, lỗi hoặc một phần: giữ host và bước đã xong, chỉ làm phần còn lại. Tiến độ lưu ở `/data/runs/{id}/checkpoint.json`.
+- Worker khởi động lại sẽ tự chạy tiếp phiên đang chạy dở, tối đa 3 lần mỗi phiên. Phiên bạn bấm **Dừng** không tự chạy lại.
+- Thời gian ước tính (`GET /api/estimate`) chỉ để tham khảo, giả định 40% host có DNS; sau bước kiểm tra được tính lại bằng số thật.
+
+### Telegram
+
+1. Nhắn `/newbot` cho **@BotFather** để lấy token, đặt `TELEGRAM_BOT_TOKEN` trong `.env`, chạy `docker compose up -d`.
+2. Gửi `/start` cho bot. Bot trả lời Chat ID; đặt `TELEGRAM_CHAT_ID` rồi chạy lại `docker compose up -d`.
+3. Mở **Kết nối → Gửi tin thử**.
+
+Bot báo khi phiên hoàn tất, một phần hoặc lỗi. Phiên theo lịch chỉ báo khi có host mới, đổi trạng thái/tiêu đề/công nghệ, có finding hoặc bị lỗi; chỉ đổi IP thì bỏ qua. Lệnh `/status`, `/sessions`, `/help` chỉ đọc và chỉ trả lời đúng Chat ID đã cấu hình. Mỗi bot chỉ dùng cho một bản ReconTool, và không đặt webhook cho bot.
+
+Tin nhắn chứa tên miền và hostname, đi qua máy chủ Telegram và không mã hóa đầu cuối. Kiểm tra quy định bảo mật của chương trình riêng tư trước khi bật. Token không gửi về trình duyệt và không truyền cho công cụ quét.
 
 ## Công cụ tích hợp
 
@@ -106,7 +136,7 @@ Giới hạn: MAX_HOSTS mặc định 2000; tối đa 3000 endpoint/phiên; số
 
 Compose có ba service:
 
-- `recon`: web/API, chỉ bind `127.0.0.1:8000`.
+- `recon`: web/API, chỉ bind `127.0.0.1`, cổng `RECON_PORT` (mặc định 8000).
 - `worker`: chạy pipeline và scheduler; SQLite queue lưu bền, chạy một worker.
 - `browser`: Chromium tách riêng, không publish port, xác thực nội bộ bằng BROWSER_TOKEN.
 

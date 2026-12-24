@@ -10,6 +10,7 @@
     const p = programs.find(p => p.id === $('program').value);
     $('scope-summary').textContent = p ? `${p.platform} · ${p.rate} req/s\n${p.include.join(', ')}${p.exclude.length ? '\nLoại trừ: ' + p.exclude.join(', ') : ''}` : 'Tên miền gốc và các subdomain · 2 req/s';
     $('edit-program').hidden = !p;
+    window.ScanSummary?.update();
   }
   async function loadPrograms() {
     const selection = $('program').value; programs = await api('programs');
@@ -18,7 +19,7 @@
   }
   async function loadSchedules() {
     const rows = await api('schedules');
-    $('schedule-list').innerHTML = rows.length ? rows.map(s => `<div class="schedule-item"><span>${esc(s.scan.domain)} · ${s.interval_hours}h<br>${esc(s.error || ('Lần tới: ' + new Date(s.next_run).toLocaleString('vi-VN')))}</span><button data-delete-schedule="${esc(s.id)}" class="icon-button" aria-label="Xóa lịch">×</button></div>`).join('') : 'Chưa đặt lịch.';
+    $('schedule-list').innerHTML = rows.length ? rows.map(s => `<div class="schedule-item"><span>${esc(s.scan.domain)} · ${s.interval_hours}h<br>${esc(s.error || ('Lần tới: ' + new Date(s.next_run).toLocaleString('vi-VN')))}</span><button type="button" data-delete-schedule="${esc(s.id)}" class="icon-button" aria-label="Xóa lịch">×</button></div>`).join('') : 'Chưa đặt lịch.';
   }
   function capabilities(config) {
     const available = [];
@@ -36,12 +37,23 @@
     $('tool-status').textContent = config.worker_mode === 'external' && config.worker_online === false ? 'Worker chưa sẵn sàng. Phiên sẽ ở hàng đợi cho đến khi worker chạy.' : config.tools ? `Sẵn sàng: ${available.join(', ') || 'chưa có công cụ'}` : '';
   }
   function table(headers, rows, className='') { return `<div class="tablewrap"><table class="${esc(className)}"><thead><tr>${headers.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`; }
-  function belongs(item, host) {
-    if (item.hostname) return item.hostname === host;
-    try { return new URL(item.url).hostname.toLowerCase() === host.toLowerCase(); } catch (_) { return false; }
+  // Index each job once: scanning every endpoint for every row froze large sessions.
+  const jobIndex = new WeakMap();
+  function byHostname(items) {
+    const map = new Map();
+    for (const item of items || []) {
+      let host = item.hostname;
+      if (!host) try { host = new URL(item.url).hostname; } catch (_) { continue; }
+      host = host.toLowerCase();
+      if (map.has(host)) map.get(host).push(item); else map.set(host,[item]);
+    }
+    return map;
   }
   function hostData(job, host) {
-    return {endpoints:(job?.endpoints || []).filter(r => belongs(r,host)),findings:(job?.scan_findings || []).filter(r => belongs(r,host)),changes:(job?.changes || []).filter(r => r.hostname === host)};
+    if (!job) return {endpoints:[],findings:[],changes:[]};
+    if (!jobIndex.has(job)) jobIndex.set(job,{endpoints:byHostname(job.endpoints),findings:byHostname(job.scan_findings),changes:byHostname(job.changes)});
+    const index = jobIndex.get(job), key = host.toLowerCase();
+    return {endpoints:index.endpoints.get(key) || [],findings:index.findings.get(key) || [],changes:index.changes.get(key) || []};
   }
   function resultCell(job, row) {
     const data = hostData(job,row.hostname);
@@ -77,15 +89,30 @@
       + section('Lưu ý cấu hình / Shodan',json({hardening:row.findings || [],shodan:row.shodan || []}) + '<p>CVE Shodan thuộc cấp IP, chưa được xác minh cho hostname.</p>')
       + section('Lỗi kiểm tra',row.errors?.length ? json(row.errors) : '<p>Không có lỗi kiểm tra được ghi nhận.</p>');
   }
+  // Pace of the current step since it (re)started; hosts finished before a resume do not count.
+  function remaining(step) {
+    const finished = step.done - (step.offset || 0), elapsed = (Date.now() - new Date(step.started_at)) / 1000;
+    return finished > 0 && elapsed > 5 ? (step.total - step.done) * elapsed / finished : 0;
+  }
   function render(job) {
     current = job; const busy = ['queued','running'].includes(job?.status);
     $('repeat-job').disabled = !job || busy; $('stop-job').hidden = !busy;
-    $('stage-list').innerHTML = (job?.stages || []).map(s => `<span class="stage-pill ${esc(s.status)}" title="${esc(s.error || s.version || '')}">${esc(s.name)} · ${esc(s.status)}${s.count !== undefined ? ' (' + s.count + ')' : ''}</span>`).join('');
-    if (busy && job.phase) $('phase-label').textContent = `${job.phase} · ${job.progress.done}/${job.progress.total}`;
+    $('stage-list').innerHTML = (job?.stages || []).map(s => `<span class="stage-pill ${esc(s.status)}" title="${esc(s.error || s.version || '')}">${esc(s.name)} · ${esc({queued:'đang đợi',running:'đang chạy',completed:'xong',partial:'một phần',failed:'lỗi',cancelled:'đã dừng',skipped:'bỏ qua'}[s.status] || s.status)}${s.status === 'running' && s.progress ? ` ${s.progress.done}/${s.progress.total}` : s.count !== undefined ? ' (' + s.count + ')' : ''}</span>`).join('');
+    const resumable = {interrupted:'Chạy tiếp',cancelled:'Chạy tiếp',failed:'Chạy tiếp',partial:'Chạy tiếp phần lỗi'}[job?.status];
+    $('resume-job').hidden = !resumable; $('resume-job').textContent = resumable || '';
+    if (busy && job.phase && job.status === 'running') {
+      const step = job.stage_progress || (job.phase === 'check' ? {name:'Kiểm tra DNS / HTTP',...job.progress,started_at:job.check_started_at,offset:job.check_offset} : null);
+      const left = step && remaining(step);
+      $('phase-label').textContent = step ? `${step.name} · ${step.done}/${step.total}${left ? ` · còn khoảng ${window.ScanSummary.duration(left)}` : ''}${job.estimate ? ` · cả phiên ước tính ${window.ScanSummary.duration(job.estimate.total)}` : ''}` : `${job.phase} · đang chạy`;
+      $('job-progress').classList.toggle('indeterminate',!step?.total);
+      $('progress-fill').style.width = step?.total ? `${100 * step.done / step.total}%` : '0%';
+    }
     document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected',String(b.dataset.tab === tab)));
     $('asset-table').hidden = tab !== 'assets'; $('asset-footer').hidden = tab !== 'assets';
     if (tab !== 'assets') $('empty-state').hidden = true;
-    $('extra-panel').hidden = tab === 'assets';
+    $('extra-panel').hidden = tab === 'assets' || tab === 'map'; $('analysis-panel').hidden = tab !== 'map';
+    document.querySelector('.inventory').dataset.view = tab;
+    if (tab === 'map') return;
     if (imageJob !== job?.id) { images.forEach(url => URL.revokeObjectURL(url)); images.clear(); imageJob = job?.id; }
     if (tab === 'assets') {
       const byHost = new Map((job?.results || []).map(row => [row.hostname,row]));
@@ -193,6 +220,13 @@
     });
     $('schedule-list').addEventListener('click',async e => { const b = e.target.closest('[data-delete-schedule]'); if (!b) return; try { await api('schedules/' + b.dataset.deleteSchedule,{method:'DELETE',empty:true}); await loadSchedules(); } catch (error) { onError(error); } });
     $('stop-job').addEventListener('click',async () => { const job = getJob(); if (!job) return; try { await api(`jobs/${job.id}/cancel`,{method:'POST'}); await reload(job.id); } catch (error) { onError(error); } });
+    $('resume-job').addEventListener('click',async () => {
+      const job = getJob(); if (!job) return;
+      $('resume-job').disabled = true;
+      try { await api(`jobs/${job.id}/resume`,{method:'POST'}); await reload(job.id,true); }
+      catch (error) { onError(error); }
+      finally { $('resume-job').disabled = false; }
+    });
     $('repeat-job').addEventListener('click',async () => {
       const job = getJob(); if (!job) return;
       try { const created = await api('jobs',{method:'POST',body:JSON.stringify({...job.request,domain:job.domain,...options(),program_id:job.program_id || $('program').value || null})}); await reload(created.id); }
@@ -205,5 +239,5 @@
     });
     document.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click',() => {const job=getJob();if(job)window.AppRouter.navigate(window.AppRouter.resultURL(job.id,b.dataset.tab));}));
   }
-  window.ReconPanel = {init,render,options,capabilities,loadPrograms,loadSchedules,detailHTML,setTab:value=>{tab=value;},dataset:() => ({endpoints:'endpoints',findings:'findings',changes:'changes'}[tab] || 'assets')};
+  window.ReconPanel = {init,render,options,capabilities,loadPrograms,loadSchedules,detailHTML,setTab:value=>{tab=value;},tab:()=>tab,dataset:() => ({endpoints:'endpoints',findings:'findings',changes:'changes'}[tab] || 'assets')};
 })();

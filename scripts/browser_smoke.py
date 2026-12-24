@@ -102,7 +102,7 @@ def run():
         page.locator('#amass-source').check()
         page.locator('#max-candidates').fill('50')
         page.evaluate('document.fonts.ready')
-        assert page.evaluate("document.fonts.check('13px \"Be Vietnam Pro\"')")
+        assert page.evaluate("document.fonts.check('300 13px \"JetBrains Mono\"', 'Tiếng Việt')")
         page.locator('#domain').fill('example.com')
         page.locator('#new-program').click()
         page.locator('#program-name').fill('Fixture bounty')

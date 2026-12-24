@@ -1,0 +1,189 @@
+// Session analysis: signals, map controls, side panel, cross-filtering charts, and the home preview.
+import {STATUS, GROUPS, buildModel} from './map-model.js';
+import {SIGNALS, CHARTS, applyFilters, chartRows, signalRows} from './insights.js';
+
+const $ = id => document.getElementById(id);
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const number = value => Number(value || 0).toLocaleString('vi-VN');
+const statusOf = status => STATUS[status] || [status, '--dash-gray'];
+const swatch = status => `<i style="background:var(${statusOf(status)[1]})"></i>`;
+const byScore = hosts => [...hosts].sort((a, b) => b.score - a.score || (a.id > b.id ? 1 : -1));
+let engine, map = null, starting = false, failed = false;
+// base: hosts passing the page search and status filter. visible: ids left after chart filters.
+let job = null, model = null, base = [], visible = new Set(), rowIds = new Set(), filters = {}, selection = null;
+const painted = new Map();
+
+const loadEngine = () => engine ||= import('./asset-map.js').catch(error => { engine = null; throw error; });
+
+function fallback(text) { $('map-fallback').textContent = text; $('map-fallback').hidden = !text; }
+
+// Polling re-renders every two seconds: only touch the DOM on change, and keep focus on the same button.
+function paint(id, html) {
+  if (painted.get(id) === html) return;
+  painted.set(id, html);
+  const root = $(id), active = root.contains(document.activeElement) ? {...document.activeElement.dataset} : null;
+  root.innerHTML = html;
+  if (active?.dim) [...root.querySelectorAll('[data-dim]')].find(b => b.dataset.dim === active.dim && b.dataset.value === active.value)?.focus({preventScroll: true});
+}
+
+async function start() {
+  if (map || starting || failed) return;
+  starting = true;
+  let created = null;
+  try {
+    const {createAssetMap} = await loadEngine();
+    created = createAssetMap($('map-canvas'), {
+      onSelect: value => { selection = value; panel(); },
+      onRotate: on => $('map-rotate').setAttribute('aria-pressed', String(on)),
+      onLost: () => fallback('Trình duyệt đã dừng đồ họa 3D. Tải lại trang để mở lại bản đồ.')
+    });
+    $('map-rotate').setAttribute('aria-pressed', String(!matchMedia('(prefers-reduced-motion: reduce)').matches));
+  } catch (error) {
+    console.warn('Asset map unavailable:', error);
+    failed = true; $('map-panel').classList.add('no-webgl'); fallback('');
+  } finally { starting = false; }
+  // Outside the try: a drawing bug must surface as an error, not pass for missing 3D support.
+  if (created) { map = created; draw(); }
+}
+
+function draw() {
+  if (!model) return;
+  fallback(model.hosts.length ? '' : 'Chưa có host nào để hiển thị.');
+  map.update(model, visible);
+}
+
+const hostButton = host => `<button type="button" class="map-row" data-map-host="${esc(host.id)}">${swatch(host.status)}<span>${esc(host.id)}</span>${host.score ? `<small title="Điểm gợi ý ưu tiên">${host.score}</small>` : ''}${host.signals.length ? `<em>${esc(host.signals.map(id => SIGNALS[id].label).join(' · '))}</em>` : ''}</button>`;
+
+function hostPanel(host) {
+  const row = host.row, http = (row.http || []).map(h => `${h.url.startsWith('https:') ? 'HTTPS' : 'HTTP'} ${h.status}`).join(' · ');
+  const facts = [['IP', (row.ips || []).join(', ')], ['CNAME', (row.dnsx?.cname || []).join(', ')], ['HTTP', http], ['Tiêu đề', row.title], ['Endpoints', number(host.endpoints)], ['Nguồn', (row.sources || []).join(', ')]];
+  const parent = host.key !== null && model.clusters.some(c => c.key === host.key && c.hosts.length > 1);
+  return `<button type="button" class="map-back" data-map-back>← ${parent ? esc(host.key) : 'Danh sách'}</button>
+    <h3 class="map-host">${esc(host.id)}</h3><p class="map-state">${swatch(host.status)}${esc(statusOf(host.status)[0])}${host.isNew ? '<span class="tag">Mới</span>' : ''}</p>
+    ${host.signals.length ? `<h4>Vì sao nên xem · ${host.score}/100</h4><ul class="map-reasons">${host.signals.map(id => `<li>${esc(SIGNALS[id].why)}.<small>${esc(SIGNALS[id].next)}</small></li>`).join('')}</ul>` : '<p>Chưa có tín hiệu đáng chú ý.</p>'}
+    ${host.findings.length ? `<h4>Findings · cần xác minh</h4><ul>${host.findings.slice(0, 5).map(f => `<li>${esc(f.name)} <small>${esc(f.severity)}</small></li>`).join('')}</ul>` : ''}
+    <dl>${facts.filter(([, value]) => value).map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+    ${row.technologies?.length ? `<div>${row.technologies.map(t => `<span class="tech-chip">${esc(t.name)}</span>`).join('')}</div>` : ''}
+    <a data-route class="button primary" href="${esc(window.AppRouter.hostURL(job.id, host.id))}">Mở kết quả đầy đủ</a>`;
+}
+function clusterPanel(cluster) {
+  const hosts = byScore(cluster.hosts.filter(h => visible.has(h.id)));
+  return `<button type="button" class="map-back" data-map-back>← Danh sách</button><h3 class="map-host">${esc(cluster.key)}</h3><p>${number(hosts.length)} hostname</p>${hosts.slice(0, 150).map(hostButton).join('')}${hosts.length > 150 ? `<p>Còn ${number(hosts.length - 150)} hostname. Dùng ô tìm kiếm để thu hẹp.</p>` : ''}`;
+}
+function overviewPanel() {
+  const shown = byScore(model.hosts.filter(h => visible.has(h.id)));
+  if (Object.keys(filters).length) return `<h3>${number(shown.length)} host khớp bộ lọc</h3>${shown.slice(0, 150).map(hostButton).join('')}${shown.length > 150 ? `<p>Còn ${number(shown.length - 150)} host.</p>` : ''}`;
+  const top = shown.filter(h => h.score >= 15).slice(0, 12), loose = model.loose.filter(h => visible.has(h.id)).length;
+  const clusters = model.clusters.map(c => ({key: c.key, count: c.hosts.filter(h => visible.has(h.id)).length, total: c.hosts.length})).filter(c => c.count && (c.total > 1 || model.group === 'priority')).sort((a, b) => b.count - a.count);
+  return `<h3>Nên xem trước</h3>${top.map(hostButton).join('') || '<p>Chưa có host nào có tín hiệu đáng chú ý.</p>'}
+    <h3>${model.group === 'priority' ? 'Nhóm theo' : 'Cụm theo'} ${esc(GROUPS[model.group].label)}</h3>${clusters.slice(0, 40).map(c => `<button type="button" class="map-row" data-map-cluster="${esc(c.key)}"><span>${esc(c.key)}</span><small>${number(c.count)} host</small></button>`).join('') || '<p>Chưa có nhóm nào.</p>'}
+    ${loose ? `<p>${number(loose)} hostname ${esc(GROUPS[model.group].missing)}, nằm ở vành ngoài.</p>` : ''}`;
+}
+function panel() {
+  if (!model) return;
+  let html = '';
+  if (selection?.type === 'host') { const host = model.hosts.find(h => h.id === selection.id); if (host) html = hostPanel(host); }
+  if (selection?.type === 'cluster') { const cluster = model.clusters.find(c => c.key === selection.id); if (cluster) html = clusterPanel(cluster); }
+  if (!html) { selection = null; html = overviewPanel(); }
+  paint('map-side', html);
+}
+function legend() {
+  const present = [...new Set(model.hosts.map(h => h.status))];
+  paint('map-legend', present.map(s => `<span>${swatch(s)}${esc(statusOf(s)[0])}</span>`).join('')
+    + (model.hosts.some(h => h.level === 'high') ? '<span><i class="ring"></i>Ưu tiên cao</span>' : '')
+    + `<span>${model.group === 'priority' ? 'Cao, to và gần tâm' : 'Điểm to'}: nên xem trước</span>`
+    + (model.hosts.some(h => h.isNew) ? '<span>Nhấp nháy: mới so với phiên trước</span>' : ''));
+}
+function filterLabel(dim, value) {
+  if (dim === 'signal') return SIGNALS[value].label;
+  const chart = CHARTS.find(c => c.dim === dim);
+  return `${chart.title}: ${chart.labels?.[value] || chart.label?.(value) || value}`;
+}
+function strip() {
+  const rows = signalRows(base, filters), chips = Object.entries(filters);
+  paint('signal-strip', `<div class="signal-heading"><h3>Tín hiệu đáng chú ý</h3><p>Gợi ý thứ tự xem, chưa phải lỗ hổng đã xác nhận.</p></div>`
+    + (rows.length ? `<div class="signal-list">${rows.map(r => `<button type="button" data-dim="signal" data-value="${r.id}" aria-pressed="${filters.signal === r.id}" title="${esc(r.why)}"><strong>${number(r.count)}</strong><span>${esc(r.label)}</span></button>`).join('')}</div>` : '<p>Phiên này chưa có tín hiệu nào. Bật kiểm tra hoạt động, httpx hoặc Katana để có thêm dữ liệu.</p>'));
+  $('map-filters').hidden = !chips.length;
+  paint('map-filters', chips.map(([dim, value]) => `<button type="button" data-dim="${dim}" data-value="${esc(value)}" aria-label="Bỏ lọc ${esc(filterLabel(dim, value))}">${esc(filterLabel(dim, value))} ×</button>`).join('') + `<span>${number(visible.size)} host trên bản đồ</span><button type="button" data-clear-filters>Bỏ lọc</button>`);
+}
+function charts() {
+  paint('insight-charts', CHARTS.map(chart => {
+    const {rows, total, hidden} = chartRows(chart, base, filters), max = Math.max(1, ...rows.map(r => r.count)), chosen = filters[chart.dim];
+    const percent = count => total ? Math.round(count / total * 100) : 0;
+    const bars = rows.map(r => `<button type="button" class="bar-row${chart.mono ? ' mono' : ''}" data-dim="${chart.dim}" data-value="${esc(r.value)}" aria-pressed="${chosen === r.value}" title="${esc(r.label)}: ${number(r.count)} host, ${percent(r.count)}% của ${number(total)}"><span>${esc(r.label)}</span><b>${number(r.count)}${chart.share ? `<small>${percent(r.count)}%</small>` : ''}</b><i><u style="width:${r.count / max * 100}%"></u></i></button>`).join('');
+    return `<article class="insight-chart${chosen ? ' has-choice' : ''}"><h3>${chart.title}</h3><p>${chart.note}</p>${total && bars ? bars : '<p>Chưa có dữ liệu phù hợp.</p>'}${hidden ? `<p>Và ${number(hidden)} giá trị khác.</p>` : ''}</article>`;
+  }).join(''));
+}
+
+function refresh() {
+  const showNoise = $('map-noise').checked || $('filter').value === 'unresolved';
+  model = buildModel(job, $('map-group').value, showNoise);
+  base = model.all.filter(h => rowIds.has(h.id));
+  visible = new Set(applyFilters(base, filters).filter(h => showNoise || !h.noise).map(h => h.id));
+  const noise = model.all.filter(h => h.noise).length;
+  $('map-noise-label').hidden = !noise;
+  $('map-noise-label').querySelector('span').textContent = `Hiện ${number(noise)} host không phân giải`;
+  legend(); strip(); charts(); panel();
+  if (map) draw(); else start();
+}
+function render(current, rows) {
+  if (window.ReconPanel.tab() !== 'map' || window.AppRouter.current()?.page !== 'results' || !current) return;
+  if (job?.id !== current.id) { selection = null; filters = {}; map?.reset(); }
+  job = current; rowIds = new Set(rows.map(r => r.hostname));
+  refresh();
+}
+
+let preview = null, previewKey = '';
+async function home(jobs, api) {
+  const usable = jobs.filter(j => j.result_count > 0);
+  // A cancelled scan has nothing checked yet, so prefer the newest one with real results.
+  const latest = usable.find(j => ['completed', 'partial'].includes(j.status)) || usable[0], title = $('home-map-title'), caption = $('home-map-caption'), card = $('home-map-card');
+  if (!latest) { card.href = '/subdomains'; title.textContent = 'Chưa có bản đồ tài sản'; caption.textContent = 'Quét tên miền đầu tiên để dựng bản đồ'; return; }
+  const key = [latest.id, latest.status, latest.result_count].join();
+  if (key === previewKey) return;
+  previewKey = key;
+  card.href = window.AppRouter.resultURL(latest.id, 'map'); title.textContent = latest.domain;
+  caption.textContent = `${number(latest.result_count)} hostname · xem phân tích`;
+  try {
+    const detail = await api('jobs/' + encodeURIComponent(latest.id));
+    if (key !== previewKey) return;
+    const summary = buildModel(detail), urgent = summary.all.filter(h => h.level === 'high').length;
+    if (urgent) caption.textContent = `${number(latest.result_count)} hostname · ${number(urgent)} host ưu tiên cao`;
+    const {createAssetMap} = await loadEngine();
+    preview ||= createAssetMap($('home-map-canvas'), {mini: true});
+    preview.update(summary, null);
+  } catch (error) { console.warn('Map preview unavailable:', error); card.classList.add('no-webgl'); }
+}
+
+$('map-side').addEventListener('click', event => {
+  const target = event.target.closest('button'); if (!target) return;
+  if (target.dataset.mapHost) { selection = {type: 'host', id: target.dataset.mapHost}; map?.selectHost(selection.id); }
+  else if (target.dataset.mapCluster) { selection = {type: 'cluster', id: target.dataset.mapCluster}; map?.selectCluster(selection.id); }
+  else {
+    const host = selection?.type === 'host' && model.hosts.find(h => h.id === selection.id);
+    const parent = host && model.clusters.find(c => c.key === host.key && c.hosts.length > 1);
+    selection = parent ? {type: 'cluster', id: parent.key} : null;
+    if (parent) map?.selectCluster(parent.key); else map?.reset();
+  }
+  panel(); $('map-side').scrollTop = 0; $('map-side').querySelector('button')?.focus({preventScroll: true});
+});
+$('analysis-panel').addEventListener('click', event => {
+  const target = event.target.closest('[data-dim],[data-clear-filters]'); if (!target || !job) return;
+  const {dim, value} = target.dataset;
+  if (!dim) filters = {};
+  else if (filters[dim] === value || (dim === 'stage' && value === 'found')) delete filters[dim];
+  else filters[dim] = value;
+  if (selection) { selection = null; map?.reset(); }
+  refresh();
+});
+$('map-group').addEventListener('change', () => { if (!job) return; selection = null; map?.reset(); refresh(); });
+$('map-noise').addEventListener('change', () => { if (job) refresh(); });
+$('map-zoom-in').addEventListener('click', () => map?.zoom(.7));
+$('map-zoom-out').addEventListener('click', () => map?.zoom(1.4));
+$('map-expand').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen(); else $('map-panel').requestFullscreen?.().catch(() => {});
+});
+document.addEventListener('fullscreenchange', () => $('map-expand').setAttribute('aria-pressed', String(!!document.fullscreenElement)));
+$('map-reset').addEventListener('click', () => { selection = null; panel(); map?.reset(); });
+$('map-rotate').addEventListener('click', event => map?.setRotate(event.currentTarget.getAttribute('aria-pressed') !== 'true'));
+window.MapUI = {render, home, screenPosition: id => map?.screenPosition(id)};

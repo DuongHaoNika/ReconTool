@@ -60,11 +60,26 @@
     return rows.sort((a,b)=>(order==='hostname'?0:(rank(a)-rank(b))*(order==='status_desc'?-1:1))||((a.hostname>b.hostname)-(a.hostname<b.hostname)));
   }
 
+  function telegramCard(state = {}) {
+    const ready = state.token && state.chat;
+    const steps = ready ? '<p class="hint">Báo khi phiên hoàn tất hoặc lỗi. Phiên theo lịch chỉ báo khi có thay đổi đáng kể. Lệnh trong chat: /status, /sessions.</p>'
+      : `<ol class="setup-steps">${state.token ? '' : '<li>Trong Telegram, mở <b>@BotFather</b>, gửi <code>/newbot</code> và làm theo để lấy token.</li><li>Thêm <code>TELEGRAM_BOT_TOKEN=…</code> vào file <code>.env</code>, rồi chạy <code>docker compose up -d</code>.</li>'}<li>Mở bot vừa tạo và gửi <code>/start</code>. Bot trả lời Chat ID của bạn.</li><li>Thêm <code>TELEGRAM_CHAT_ID=…</code> vào <code>.env</code> và chạy lại <code>docker compose up -d</code>.</li></ol>`;
+    return `<div class="telegram-card"><div class="section-title"><h2>Telegram</h2><span class="tag ${ready ? 'ready' : ''}">${ready ? 'Đã cấu hình' : state.token ? 'Thiếu Chat ID' : 'Chưa cấu hình'}</span></div>${steps}${ready ? '<button type="button" id="telegram-test" class="button secondary compact">Gửi tin thử</button><p id="telegram-result" class="hint" role="status"></p>' : ''}</div>`;
+  }
+  $('connection-details').addEventListener('click',async event => {
+    const button = event.target.closest('#telegram-test'); if (!button) return;
+    button.disabled = true; $('telegram-result').textContent = 'Đang gửi…';
+    try { await api('telegram/test',{method:'POST',timeout:20000}); $('telegram-result').textContent = 'Đã gửi. Kiểm tra Telegram của bạn.'; }
+    catch (error) { $('telegram-result').textContent = error.message; }
+    finally { button.disabled = false; }
+  });
+
   async function loadConfig() {
     try {
       const config = await api('config');
       window.ReconPanel.capabilities(config);
-      $('connection-details').innerHTML = `<h2>Trạng thái dịch vụ</h2><div class="connection-services"><div><strong>SecurityTrails</strong><span>${config.securitytrails?'Đã cấu hình key':'Chưa cấu hình key'}</span></div><div><strong>Shodan</strong><span>${config.shodan?'Đã cấu hình key':'Chưa cấu hình key'}</span></div><div><strong>Worker</strong><span>${config.worker_online===false?'Chưa sẵn sàng':'Sẵn sàng'}</span></div><div><strong>Screenshot</strong><span>${config.screenshots?'Đã cấu hình browser':'Chưa cấu hình browser'}</span></div></div><h2>Công cụ</h2><p class="hint">${Object.entries(config.tools || {}).map(([name,value])=>esc(name)+' · '+esc(value.version)+' · '+(value.mode==='export/import'?'Burp import/export':value.installed?'Đã cài':'Chưa cài')).join('<br>')}</p>`;
+      window.ScanSummary.update();
+      $('connection-details').innerHTML = `<h2>Trạng thái dịch vụ</h2><div class="connection-services"><div><strong>SecurityTrails</strong><span>${config.securitytrails?'Đã cấu hình key':'Chưa cấu hình key'}</span></div><div><strong>Shodan</strong><span>${config.shodan?'Đã cấu hình key':'Chưa cấu hình key'}</span></div><div><strong>Worker</strong><span>${config.worker_online===false?'Chưa sẵn sàng':'Sẵn sàng'}</span></div><div><strong>Screenshot</strong><span>${config.screenshots?'Đã cấu hình browser':'Chưa cấu hình browser'}</span></div></div>${telegramCard(config.telegram)}<h2>Công cụ</h2><p class="hint">${Object.entries(config.tools || {}).map(([name,value])=>esc(name)+' · '+esc(value.version)+' · '+(value.mode==='export/import'?'Burp import/export':value.installed?'Đã cài':'Chưa cài')).join('<br>')}</p>`;
       $('config').textContent = `Máy chủ đã kết nối · Tối đa ${config.max_hosts.toLocaleString('vi-VN')} hostname mỗi phiên.`;
       for (const [id, badge, enabled] of [['securitytrails','st-status',config.securitytrails],['shodan','shodan-status',config.shodan]]) {
         $(badge).textContent = enabled ? 'Đã kết nối' : 'Chưa có key';
@@ -85,11 +100,7 @@
       const jobs = await api('jobs');
       historyJobs = jobs;
       window.AppRouter.renderHistory(jobs);
-      $('history').innerHTML = '<option value="">Chọn phiên đã lưu</option>' + jobs.map(job => `<option value="${esc(job.id)}">${esc(job.domain)} · ${esc(labels[job.status] || job.status)} · ${esc(formatDate(job.created_at))}</option>`).join('');
-      if (current) $('history').value = current.id;
-      $('history-count').textContent = jobs.length;
-      $('history-state').textContent = jobs.length ? `${jobs.length} phiên gần nhất được lưu trên máy chủ.` : 'Chưa có phiên nào. Tạo phiên đầu tiên phía trên.';
-    } catch (error) { $('history-state').textContent = 'Không tải được lịch sử. Bấm Kết nối lại để thử lại.'; throw error; }
+    } catch (error) { $('history-empty').textContent = 'Không tải được danh sách phiên. Mở Kết nối để thử lại.'; $('history-empty').hidden = false; throw error; }
   }
   async function refreshConnection() {
     clearError(); $('connect').disabled = true; $('reload').disabled = true;
@@ -128,11 +139,12 @@
       $('empty-state').querySelector('h3').textContent = running ? 'Đang khám phá…' : all.length ? 'Không có kết quả phù hợp' : 'Chưa có kết quả';
       $('empty-state').querySelector('p').textContent = running ? 'Kết quả sẽ tự cập nhật.' : all.length ? 'Thử đổi từ khóa hoặc bộ lọc.' : current ? 'Kiểm tra thông báo của phiên.' : 'Nhập tên miền để bắt đầu.';
     }
-    $('rows').innerHTML = visible.map(row => {
+    if (window.ReconPanel.tab() === 'assets') $('rows').innerHTML = visible.map(row => {
       const cves = (row.shodan || []).reduce((sum,item) => sum + (item.cves || []).length,0);
       return `<tr><td><input type="checkbox" class="pick" data-host="${esc(row.hostname)}" aria-label="Chọn ${esc(row.hostname)}" ${picked.has(row.hostname)?'checked':''}></td><td><div class="host-name">${esc(row.hostname)}</div><span class="host-meta">${esc((row.ips || []).join(', ') || 'Chưa có dữ liệu IP')}</span>${row.sources.map(source => `<span class="source-chip">${esc(source)}</span>`).join('')}</td><td><span class="badge ${tones[row.status] || 'neutral'}">${esc(labels[row.status] || row.status)}</span><span class="host-meta">${(row.http || []).map(item => `${item.url.startsWith('https:')?'HTTPS':'HTTP'} ${item.status}`).join(' · ')}</span></td><td>${(row.technologies || []).map(tech => `<span class="tech-chip" title="${esc(tech.evidence)}">${esc(tech.name)}</span>`).join('') || '<span class="host-meta">Chưa xác định</span>'}</td><td><div class="security-count">${(row.findings || []).length} lưu ý</div><div class="security-count ${cves?'cve':''}">${cves} CVE theo IP</div><button class="row-details" data-host="${esc(row.hostname)}">Chi tiết ↗</button></td><td><button class="row-check" data-host="${esc(row.hostname)}" ${running?'disabled':''}>Kiểm tra</button></td></tr>`;
     }).join('');
     window.ReconPanel.render(current);
+    window.MapUI?.render(current,visible);
     window.AppRouter.render(current);
     if ($('details-dialog').open && detailHost) {
       const row = current?.results.find(r => r.hostname === detailHost);
@@ -200,6 +212,7 @@
   tones.partial = 'pending'; tones.cancelled = 'neutral'; tones.out_of_scope = 'neutral';
   for (const [value,text] of [['out_of_scope','Ngoài scope'],['change:new','Tài sản mới'],['change:changed','Tài sản thay đổi']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; $('filter').append(option); }
   window.ExportUI.init({api});
+  window.ScanSummary.init({api});
   window.ReconPanel.init({api,getJob:() => current,reload:async (id,keepRoute=false) => {viewVersion++; await loadJob(id); await loadHistory();if(!keepRoute)window.AppRouter.navigate(window.AppRouter.resultURL(id));},onError:showError,render});
   window.HomeDashboard.init({api,onError:showError});
   window.AppRouter.init({api,getJob:()=>current,loadJob:async id=>{viewVersion++;picked.clear();await loadJob(id);},loadHistory,checkHosts,render,onError:showError,clearError});

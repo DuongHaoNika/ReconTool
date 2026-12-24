@@ -9,6 +9,8 @@ from datetime import datetime, timezone
 import aiohttp
 import dns.asyncresolver
 
+# Never passed to scanning tools.
+SECRETS = ('SECURITYTRAILS_API_KEY', 'SHODAN_API_KEY', 'APP_TOKEN', 'BROWSER_TOKEN', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID')
 MAX_HOSTS = max(1, int(os.getenv('MAX_HOSTS', '2000')))
 
 
@@ -67,7 +69,7 @@ async def discover(domain, sources):
                 elif source == 'subfinder':
                     if not shutil.which('subfinder'):
                         raise ValueError('không có binary; chạy bản Docker để sử dụng')
-                    process = await asyncio.create_subprocess_exec('subfinder', '-d', domain, '-silent', '-max-time', '2', stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                    process = await asyncio.create_subprocess_exec('subfinder', '-d', domain, '-silent', '-max-time', '2', env={k: v for k, v in os.environ.items() if k not in SECRETS}, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
                     try:
                         stdout, _ = await asyncio.wait_for(process.communicate(), 150)
                     except (asyncio.TimeoutError, asyncio.CancelledError):

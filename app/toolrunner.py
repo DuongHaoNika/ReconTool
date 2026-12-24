@@ -7,9 +7,17 @@ import signal
 import sys
 from pathlib import Path
 from app.research import NATIVE_TOOLS
+from app.scanner import SECRETS
 
 VERSIONS = {'subfinder': '2.6.8', 'dnsx': '1.2.1', 'httpx': '1.6.10', 'katana': '1.1.2', 'gau': '2.2.4', 'nuclei': '3.3.10', 'ffuf': '2.1.0', 'amass': '4.2.0', 'puredns': '2.1.1', 'massdns': '1.1.0', 'dnsgen': '1.0.4', 'arjun': '2.2.7'}
 LIMIT = 12 * 1024 * 1024
+
+
+class ToolTimeout(TimeoutError):
+    """Carries whatever the tool printed before it was stopped."""
+    def __init__(self, output=''):
+        super().__init__('tool timeout')
+        self.output = output
 
 
 async def run_tool(tool, args, stdin='', timeout=120, cwd=None, proxy=None):
@@ -23,7 +31,7 @@ async def run_tool(tool, args, stdin='', timeout=120, cwd=None, proxy=None):
     elif tool == 'nuclei':
         args += ['-rsr', '262144', '-rss', '262144']
     # No shell, no user-supplied flags or template paths.
-    env = {k: v for k, v in os.environ.items() if k not in ('SECURITYTRAILS_API_KEY', 'SHODAN_API_KEY', 'APP_TOKEN') and 'PROXY' not in k.upper()}
+    env = {k: v for k, v in os.environ.items() if k not in SECRETS and 'PROXY' not in k.upper()}
     env['DISABLE_TELEMETRY'] = 'true'
     command = [tool]
     if tool == 'dnsgen':
@@ -37,8 +45,10 @@ async def run_tool(tool, args, stdin='', timeout=120, cwd=None, proxy=None):
         command = [sys.executable, str(Path(__file__).with_name('arjun_entry.py'))]
     process = await asyncio.create_subprocess_exec(*command, *[str(a) for a in args], stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, cwd=cwd, env=env, start_new_session=os.name != 'nt')
 
-    async def read(stream):
-        chunks, size = [], 0
+    captured = []
+
+    async def read(stream, chunks):
+        size = 0
         while chunk := await stream.read(65536):
             size += len(chunk)
             if size > LIMIT:
@@ -55,7 +65,7 @@ async def run_tool(tool, args, stdin='', timeout=120, cwd=None, proxy=None):
                 pass
             finally:
                 process.stdin.close()
-        out, err, _ = await asyncio.gather(read(process.stdout), read(process.stderr), feed())
+        out, err, _ = await asyncio.gather(read(process.stdout, captured), read(process.stderr, []), feed())
         await process.wait()
         if process.returncode:
             detail = re.sub(r'\x1b\[[0-9;]*m', '', err.decode(errors='replace'))
@@ -72,6 +82,8 @@ async def run_tool(tool, args, stdin='', timeout=120, cwd=None, proxy=None):
         return out.decode(errors='replace')
     try:
         return await asyncio.wait_for(collect(), timeout)
+    except TimeoutError:
+        raise ToolTimeout(b''.join(captured).decode(errors='replace')) from None
     finally:
         if process.returncode is None:
             if os.name != 'nt':
