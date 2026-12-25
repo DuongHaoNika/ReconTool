@@ -11,6 +11,7 @@ from app import main, scanner
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'DATA', tmp_path)
     monkeypatch.setattr(main, 'DB', tmp_path / 'test.db')
     monkeypatch.setenv('APP_TOKEN', '')
     with TestClient(main.app) as client:

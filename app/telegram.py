@@ -5,6 +5,8 @@ from html import escape
 
 import aiohttp
 
+from app.targets import blocked_hosts
+
 API = 'https://api.telegram.org'
 STATUS = {'completed': '✅ Hoàn tất', 'partial': '⚠️ Hoàn tất một phần', 'failed': '❌ Lỗi', 'running': '▶️ Đang chạy', 'queued': '⏳ Đang đợi', 'cancelled': '⏹ Đã dừng', 'interrupted': '⏸ Gián đoạn'}
 HOST_STATUS = {'web_alive': 'web phản hồi', 'dns_only': 'chỉ DNS', 'unresolved': 'không phân giải', 'blocked_private_ip': 'IP nội bộ', 'dns_error': 'lỗi DNS', 'not_checked': 'chưa kiểm tra', 'out_of_scope': 'ngoài scope', 'error': 'lỗi kiểm tra'}
@@ -92,6 +94,8 @@ def report(job):
     web = sum(r['status'] == 'web_alive' for r in rows)
     lines = [f"{STATUS[job['status']]} · <b>{escape(job['domain'])}</b>" + (' (theo lịch)' if job.get('schedule_id') else ''),
              f"{len(rows)} hostname · {web} web · {len(job.get('endpoints', []))} endpoint · {len(job.get('scan_findings', []))} finding"]
+    if blocked := len(blocked_hosts(rows)):
+        lines.append(f'⚠️ {blocked} host chỉ trả 403/429, có thể WAF đang chặn máy quét.')
     new, changed = notable_changes(job)
     if not job.get('baseline_id'):
         lines.append('Chưa có phiên hoàn tất trước đó để so sánh.')

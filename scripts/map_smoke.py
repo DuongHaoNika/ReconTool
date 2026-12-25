@@ -1,6 +1,5 @@
 """Asset map in a browser with a mocked API; never scans external targets."""
 import os
-import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -43,7 +42,15 @@ def run():
         # A new scan has no hosts yet; opening the map then must not break it for later.
         rows, job['results'] = job['results'], []
         mock(page, job, deleted)
+        engine = []
+        page.on('request', lambda request: engine.append(request.url) if 'three' in request.url else None)
         page.goto(BASE + '/results/map-test/map')
+        # The matrix opens first and does not download the 3D engine.
+        expect(page.locator('[data-view=matrix]')).to_have_attribute('aria-pressed', 'true')
+        expect(page.locator('#map-fallback')).to_have_text('Chưa có host nào để hiển thị.')
+        assert not engine, engine
+        page.locator('[data-view="3d"]').click()
+        expect(page.locator('#map-canvas canvas')).to_be_visible()
         expect(page.locator('#map-fallback')).to_have_text('Chưa có host nào để hiển thị.')
         page.locator('#map-group').select_option('ip')
         page.locator('#map-group').select_option('priority')
@@ -100,6 +107,35 @@ def run():
         page.locator('.signal-list [data-value=finding]').click()
         expect(page.locator('#map-filters')).to_be_hidden()
 
+        # The 2D views share selection and filters with the 3D map, and the choice is remembered.
+        page.locator('[data-view=matrix]').click()
+        expect(page.locator('.matrix tbody tr')).to_have_count(1)
+        page.locator('[data-quiet]').click()
+        expect(page.locator('.matrix tbody tr')).to_have_count(9)
+        page.locator('.matrix [data-map-host="api.example.com"]').focus()
+        page.keyboard.press('Enter')
+        expect(side.locator('.map-host')).to_have_text('api.example.com')
+        expect(page.locator('.matrix [data-map-host="api.example.com"]')).to_be_focused()
+        page.locator('[data-view=blocks]').click()
+        expect(page.locator('.block-cells i')).to_have_count(9)
+        expect(page.locator('.block-cells i.chosen')).to_have_attribute('data-host', 'api.example.com')
+        page.locator('.block-cells i[data-host="web1.example.com"]').hover()
+        expect(page.locator('#map-tip')).to_contain_text('web1.example.com')
+        page.locator('.block-head[data-map-cluster="203.0.113.1"]').click()
+        expect(side.locator('[data-map-host]')).to_have_count(7)
+        page.locator('.signal-list [data-value=finding]').click()
+        expect(page.locator('.block-cells i.off')).to_have_count(8)
+        page.locator('[data-view=matrix]').click()
+        expect(page.locator('.matrix tbody tr')).to_have_count(1)
+        page.locator('.matrix thead [data-value=finding]').click()
+        expect(page.locator('#map-filters')).to_be_hidden()
+        page.locator('[data-view=blocks]').click()
+        page.reload()
+        expect(page.locator('[data-view=blocks]')).to_have_attribute('aria-pressed', 'true')
+        page.locator('#map-noise').check()
+        page.locator('[data-view="3d"]').click()
+        expect(page.locator('#map-canvas canvas')).to_be_visible()
+
         # Search and grouping drive the panel; the list also works from the keyboard.
         page.locator('#map-reset').click()
         page.locator('#search').fill('web1')
@@ -117,9 +153,11 @@ def run():
         expect(page.locator('#rows tr')).to_have_count(9)
 
         page.locator('[data-tab="map"]').click()
-        for width in (390, 768, 1024):
-            page.set_viewport_size({'width': width, 'height': 844})
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        for view in ('3d', 'blocks', 'matrix'):
+            page.locator(f'[data-view="{view}"]').click()
+            for width in (390, 768, 1024):
+                page.set_viewport_size({'width': width, 'height': 844})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (view, width)
         page.screenshot(path=str(ARTIFACTS / 'map-mobile.png'), full_page=True)
 
         # Deleting asks first, reports refusals, and leaves the removed session's URL.
@@ -136,22 +174,24 @@ def run():
         expect(page.locator('#delete-dialog')).to_be_hidden()
         assert len(deleted) == 2
 
-        # Without WebGL the cluster list stays usable.
+        # Without WebGL a remembered 3D choice falls back to the matrix, and the 2D views stay usable.
         plain = browser.new_page()
         plain.on('pageerror', lambda error: errors.append(str(error)))
-        plain.add_init_script("HTMLCanvasElement.prototype.getContext = () => null")
+        plain.add_init_script("HTMLCanvasElement.prototype.getContext = () => null; localStorage.setItem('recon-map-view', '3d')")
         mock(plain, job)
         plain.goto(BASE + '/results/map-test/map')
-        expect(plain.locator('#map-panel')).to_have_class(re.compile('no-webgl'))
+        expect(plain.locator('[data-view="3d"]')).to_be_disabled()
+        expect(plain.locator('.matrix')).to_be_visible()
         expect(plain.locator('#map-fallback')).to_be_hidden()
         expect(plain.locator('#map-canvas')).to_be_hidden()
         expect(plain.locator('.insight-chart')).to_have_count(6)
+        plain.locator('[data-view=blocks]').click()
         plain.locator('#map-group').select_option('ip')
-        plain.locator('[data-map-cluster]').first.click()
-        expect(plain.locator('[data-map-host]')).to_have_count(7)
+        plain.locator('#map-side [data-map-cluster]').first.click()
+        expect(plain.locator('#map-side [data-map-host]')).to_have_count(7)
         assert not errors, errors
         browser.close()
-    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; delete session; no-WebGL fallback.')
+    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; delete session; matrix and block views; no-WebGL fallback.')
 
 
 if __name__ == '__main__': run()

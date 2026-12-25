@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.targets import blocked_hosts, session_warnings
 from app.scanner import MAX_HOSTS, discover, hostname, in_scope, inspect_host
 from app.policy import Program, Scope
 from app.pipeline import compare, run_pipeline
@@ -367,7 +368,8 @@ def get_job_status():
 
 @app.get('/api/jobs/{job_id}')
 def job_detail(job_id: str):
-    return get_job(job_id)
+    job = get_job(job_id)
+    return {**job, 'warnings': session_warnings(job), 'blocked_hosts': sorted(blocked_hosts(job['results']))}
 
 
 @app.post('/api/jobs/{job_id}/check', status_code=202)
@@ -463,6 +465,14 @@ async def drive(job, discover_request=None, hosts=None, shodan=False):
     await telegram.notify_job(job)
 
 
+def kept_warnings(job):
+    """Warnings that still hold after a resume: everything except what the repeated work will report again."""
+    if not (job.get('run') or {}).get('discovered', bool(job['results'])):
+        return []
+    repeated = tuple(s['name'] + ':' for s in job.get('stages', []) if s['status'] != 'completed' and job.get('options', {}).get(s['name']))
+    return [w for w in job.get('warnings', []) if not w.startswith((*repeated, 'Lỗi xử lý:', 'Worker:'))]
+
+
 def prepare_resume(job):
     """Queue a stopped job so execute() skips discovery, hosts and stages that already finished."""
     if not job.get('request') and job.get('action') != 'check':
@@ -472,7 +482,7 @@ def prepare_resume(job):
         job['run'] = {'started_at': '', 'discovered': bool(job['results'])}
         Checkpoint(DATA, job['id']).reset()
     job['scope'] = job.get('scope') or {'include': [job['domain'], '*.' + job['domain']], **DEFAULT_SCOPE}
-    job['resume'], job['status'], job['warnings'], job['stage_progress'] = True, 'queued', [], None
+    job['resume'], job['status'], job['warnings'], job['stage_progress'] = True, 'queued', kept_warnings(job), None
     job.pop('resume_on_start', None)
 
 
@@ -727,7 +737,7 @@ def export(job_id: str, fmt: Literal['xlsx', 'txt', 'pdf', 'json', 'csv'], datas
             if host is not None:
                 notes.append(['Export hostname', report_name])
             notes.append(['Status', job['status']])
-            notes.append(['Warnings', '; '.join(job['warnings'])])
+            notes.append(['Warnings', '; '.join(session_warnings(job))])
             notes.append(['CVE attribution', 'Shodan CVEs are IP-level and unverified for hostname.'])
         book.save(output)
         data, mime = output.getvalue(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -752,7 +762,7 @@ def export(job_id: str, fmt: Literal['xlsx', 'txt', 'pdf', 'json', 'csv'], datas
             story.append(Paragraph(escape('Asset filter: ' + status), styles['Normal']))
         if not rows:
             story.append(Paragraph('No matching rows.', styles['Normal']))
-        for warning in job['warnings'] if selected_columns is None else []:
+        for warning in session_warnings(job) if selected_columns is None else []:
             story.append(Paragraph(escape(warning), styles['Normal']))
         for row in rows:
             story.extend([Spacer(1, 12), Paragraph(escape(row.get('hostname', row.get('url', dataset))), styles['Heading2'])])
