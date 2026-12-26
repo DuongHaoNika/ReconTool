@@ -85,6 +85,25 @@ td{font-size:13px;padding-block:13px}.host-meta{margin-top:3px}tbody tr:last-chi
 .bar-row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bar-row.mono span{font-family:var(--mono)}.bar-row b{font-weight:600;font-variant-numeric:tabular-nums}.bar-row small{display:inline-block;min-width:42px;text-align:right;font-size:12px;font-weight:400;color:var(--muted)}
 .bar-row i{grid-column:1/-1;display:block;height:8px}.bar-row u{display:block;height:100%;border-radius:0 4px 4px 0;background:var(--accent)}.has-choice .bar-row[aria-pressed=false] u{opacity:.35}
 .map-fallback{position:absolute;inset:0;display:grid;place-items:center;text-align:center;margin:0;padding:30px;font-size:13px;color:var(--muted)}
+/* Review marks and notes */
+.review-choices{display:flex;flex-wrap:wrap;gap:6px}
+.review-choices button{border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--muted);padding:6px 10px;min-height:34px;font-size:12px}
+.review-choices button:hover{background:var(--hover)}
+.review-choices button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.review-editor label{display:block;margin-top:12px;font-size:12px;color:var(--muted)}
+.review-editor textarea{display:block;width:100%;margin-top:6px;padding:9px 10px;font:300 13px/1.6 var(--mono);color:var(--text);background:var(--soft);border:1px solid var(--border);border-radius:6px;resize:vertical;min-height:76px}
+.review-editor .review-state{margin:6px 0 0;font-size:12px;color:var(--muted)}
+.map-side .review-choices{gap:5px}
+.map-side .review-choices button{padding-inline:6px}
+.map-side .review-editor{margin:12px 0 16px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.host-review{padding:18px 20px;margin-bottom:16px}
+.host-review h2{font-size:15px;margin:0 0 12px}
+.review-note{display:block;max-width:52ch;margin:3px 0;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#rows .host-name+.badge{margin:4px 0}
+.matrix .mark{flex-shrink:0;font-style:normal;font-size:12px;color:var(--muted)}
+.matrix .mark.issue{color:var(--error);font-weight:600}
+.matrix .mark.reviewing{color:var(--accent)}
+.actions select{padding:7px 9px;font-size:13px}
 /* 2D views */
 .map-body{position:relative;min-width:0;overflow:hidden}
 .map-group #map-expand{margin-left:auto;width:34px;height:34px}

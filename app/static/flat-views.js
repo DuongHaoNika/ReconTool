@@ -5,6 +5,7 @@ import {SIGNALS} from './insights.js';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const number = value => Number(value || 0).toLocaleString('vi-VN');
 const color = status => `var(${(STATUS[status] || STATUS.not_checked)[1]})`;
+const REVIEW = {reviewing: 'Đang xem', issue: 'Có lỗi', skipped: 'Bỏ qua'};
 const byScore = (a, b) => b.score - a.score || (a.id > b.id ? 1 : -1);
 
 // columnsFrom is the unfiltered list, so columns stay put while filters change the rows.
@@ -16,7 +17,7 @@ export function matrixHtml({hosts, columnsFrom, filters, selection, limit, quiet
   const body = shown.map(host => {
     const chosen = selection?.type === 'host' ? selection.id === host.id : selection?.type === 'cluster' && selection.id === host.key;
     const cells = columns.map(id => `<td>${host.signals.includes(id) ? `<i role="img" aria-label="Có" title="${esc(SIGNALS[id].label)}"></i>` : ''}</td>`).join('');
-    return `<tr data-host="${esc(host.id)}"${chosen ? ' class="chosen"' : ''}><th scope="row"><button type="button" data-map-host="${esc(host.id)}" title="${esc(host.id)}"><b style="background:${color(host.status)}"></b><span>${esc(host.id)}</span></button></th><td class="matrix-score"><span>${host.score}</span><u style="width:${host.score * .4}px"></u></td>${cells}</tr>`;
+    return `<tr data-host="${esc(host.id)}"${chosen ? ' class="chosen"' : ''}><th scope="row"><button type="button" data-map-host="${esc(host.id)}" title="${esc(host.id)}"><b style="background:${color(host.status)}"></b><span>${esc(host.id)}</span>${REVIEW[host.review] ? `<em class="mark ${host.review}">${REVIEW[host.review]}</em>` : ''}${host.note ? `<em class="mark" title="${esc(host.note)}">✎</em>` : ''}</button></th><td class="matrix-score"><span>${host.score}</span><u style="width:${host.score * .4}px"></u></td>${cells}</tr>`;
   }).join('');
   const more = rows.length > shown.length ? `<button type="button" data-more>Hiện thêm ${number(Math.min(200, rows.length - shown.length))} host</button>`
     : rest && !quiet ? `<button type="button" data-quiet>Hiện ${number(rest)} host không có tín hiệu</button>` : '';
@@ -90,5 +91,5 @@ export function blocksHtml({model, visible, selection}, w, h) {
 }
 
 export function tipHtml(host) {
-  return `<strong>${esc(host.id)}</strong><span>${esc((STATUS[host.status] || [host.status])[0])}${host.score ? ` · ${host.score} điểm` : ''}</span>${host.signals.length ? `<span>${esc(host.signals.map(id => SIGNALS[id].label).join(' · '))}</span>` : ''}`;
+  return `<strong>${esc(host.id)}</strong><span>${esc((STATUS[host.status] || [host.status])[0])}${host.score ? ` · ${host.score} điểm` : ''}${REVIEW[host.review] ? ` · ${REVIEW[host.review]}` : ''}</span>${host.signals.length ? `<span>${esc(host.signals.map(id => SIGNALS[id].label).join(' · '))}</span>` : ''}`;
 }

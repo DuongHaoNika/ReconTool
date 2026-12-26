@@ -21,9 +21,16 @@ def fixture():
 
 
 def mock(page, job, deleted=None):
+    job.setdefault('reviews', {})
+
     def route_api(route):
         path = route.request.url.split('/api/', 1)[1]
         if path == 'config': route.fulfill(json={'securitytrails': False, 'shodan': False, 'max_hosts': 2000, 'tools': {}, 'screenshots': False})
+        elif path == 'reviews':
+            body = route.request.post_data_json
+            for name in body['hosts']:
+                job['reviews'][name] = {'status': 'new', 'note': '', **job['reviews'].get(name, {}), **{k: body[k] for k in ('status', 'note') if k in body}, 'updated_at': datetime.now(timezone.utc).isoformat()}
+            route.fulfill(json={name: job['reviews'][name] for name in body['hosts']})
         elif route.request.method == 'DELETE':
             deleted.append(path)
             route.fulfill(status=409, json={'detail': 'Phiên đang chạy'}) if len(deleted) == 1 else route.fulfill(status=204)
@@ -136,6 +143,50 @@ def run():
         page.locator('[data-view="3d"]').click()
         expect(page.locator('#map-canvas canvas')).to_be_visible()
 
+        # Marks and notes: saved from the panel, typing survives live updates, skipped hosts leave the list.
+        page.locator('[data-view=matrix]').click()
+        page.locator('.matrix [data-map-host="api.example.com"]').click()
+        side.locator('[data-review-status=issue]').click()
+        expect(page.locator('.matrix .mark.issue')).to_have_text('Có lỗi')
+        note = side.locator('textarea')
+        job['status'] = 'running'
+        page.locator('[data-tab="assets"]').click()
+        page.reload()
+        page.locator('[data-tab="map"]').click()
+        page.locator('.matrix [data-map-host="api.example.com"]').click()
+        note.click()
+        page.keyboard.type('IDOR ')
+        job['results'][6]['title'] = 'Changed while typing'
+        expect(side).to_contain_text('Changed while typing', timeout=6000)
+        page.keyboard.type('ở /v1')
+        expect(note).to_have_value('IDOR ở /v1')
+        expect(side.locator('.review-state')).to_have_text('Đã lưu')
+        assert job['reviews']['api.example.com']['note'] == 'IDOR ở /v1'
+        job['status'] = 'completed'
+        side.locator('[data-review-status=skipped]').click()
+        expect(page.locator('.matrix [data-map-host="api.example.com"]')).to_have_count(0)
+        page.locator('#map-review').select_option('skipped')
+        expect(page.locator('.matrix tbody tr')).to_have_count(1)
+        page.locator('.matrix [data-map-host="api.example.com"]').click()
+        side.locator('a.button').click()
+        expect(page.locator('#host-review textarea')).to_have_value('IDOR ở /v1')
+        page.locator('#host-review [data-review-status=new]').click()
+        expect(page.locator('#host-review .review-state')).to_have_text('Đã lưu')
+        page.go_back()
+        page.locator('#map-review').select_option('')
+        page.locator('[data-tab="assets"]').click()
+        page.locator('.pick[data-host="web0.example.com"]').check()
+        page.locator('.pick[data-host="web1.example.com"]').check()
+        page.locator('#review-selected').select_option('reviewing')
+        expect(page.locator('#rows .badge.pending')).to_have_count(2)
+        page.locator('#filter').select_option('review:reviewing')
+        expect(page.locator('#rows tr')).to_have_count(2)
+        page.locator('#filter').select_option('')
+        page.locator('[data-tab="map"]').click()
+        page.locator('#map-noise').check()
+        page.locator('[data-view="3d"]').click()
+        expect(page.locator('#map-canvas canvas')).to_be_visible()
+
         # Search and grouping drive the panel; the list also works from the keyboard.
         page.locator('#map-reset').click()
         page.locator('#search').fill('web1')
@@ -191,7 +242,7 @@ def run():
         expect(plain.locator('#map-side [data-map-host]')).to_have_count(7)
         assert not errors, errors
         browser.close()
-    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; delete session; matrix and block views; no-WebGL fallback.')
+    print('PASS: map opened on an empty scan; live update; node click; host link; priority view; signal/chart filters; search/group; keyboard list; mobile widths; delete session; matrix and block views; review marks and notes; no-WebGL fallback.')
 
 
 if __name__ == '__main__': run()

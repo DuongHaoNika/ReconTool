@@ -78,7 +78,7 @@ export function analyse(host, job) {
     signals, score, level: score >= 35 ? 'high' : score >= 15 ? 'medium' : score ? 'low' : 'none',
     noise: row.status === 'unresolved' && !signals.length,
     facets: {
-      signal: signals, stage: stages, http: codes.map(String), ip: row.ips?.length ? [row.ips[0]] : [],
+      review: [host.review || 'new'], signal: signals, stage: stages, http: codes.map(String), ip: row.ips?.length ? [row.ips[0]] : [],
       name: resolved ? [NAMES.find(([, wanted]) => any(tokens, wanted))?.[0] || 'Khác'] : [],
       source: [[...(row.sources || [])].sort().join(' + ')].filter(Boolean),
       tech: [...new Set((row.technologies || []).map(t => techName(t.name)))]

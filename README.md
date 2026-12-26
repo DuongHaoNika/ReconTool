@@ -35,6 +35,7 @@ Thanh điều hướng có bốn mục: **Quét mới** (`/subdomains`), **Tổn
 - **Tín hiệu:** finding, CNAME treo (dịch vụ có thể đăng ký lại tên), CNAME hỏng, CVE theo IP, lộ IP nội bộ, tên quản trị/thử nghiệm, 401/403, 5xx, tham số, tài sản mới, chỉ có HTTP. Mỗi tín hiệu có trọng số trong `app/static/insights.js`; điểm chỉ là gợi ý thứ tự, không phải lỗ hổng đã xác nhận. Điểm này tính trên trình duyệt và tách biệt với điểm của bước Ưu tiên / tham số.
 - **Bị WAF chặn:** khi từ 10 host và từ 30% host web trở lên chỉ trả 403/429, phiên hiện cảnh báo, các 403 đó không cộng điểm và quét sâu bỏ qua những host này (trừ host bạn tự chọn).
 - **Thứ tự quét sâu:** host trả 2xx trước, rồi 401/chuyển hướng nội bộ, lỗi, cuối cùng là host chỉ chuyển hướng ra ngoài. Mỗi host được một URL trước khi host nào có URL thứ hai. Logic ở `app/targets.py`.
+- **Đánh dấu và ghi chú:** mỗi host có trạng thái *Chưa xem / Đang xem / Có lỗi / Bỏ qua* và một ghi chú tự lưu. Dữ liệu lưu theo hostname nên giữ nguyên khi quét lại hoặc xóa phiên. Host bỏ qua được ẩn khỏi tab Phân tích. Khi xuất, chọn cột *Đánh dấu* / *Ghi chú của bạn*; báo cáo đầy đủ không kèm ghi chú.
 - **Kiểu hiển thị:** trình duyệt nhớ kiểu chọn lần cuối. Bộ lọc và host đang chọn được giữ khi đổi kiểu.
   - **Ma trận** (mặc định): mỗi hàng là một host xếp theo điểm, mỗi cột là một tín hiệu. Bấm tên cột để lọc.
   - **Ô khối:** mỗi khối là một nhóm, mỗi ô là một host, màu theo trạng thái. Nhóm rất nhỏ được nới khối cho dễ đọc; số lượng xem theo số ô.

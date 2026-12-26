@@ -23,6 +23,12 @@ test('a 403 counts only when the scanner is not blocked everywhere', () => {
   assert.deepEqual(one(r).signals, ['nonprod', 'restricted']);
   assert.deepEqual(one(r, {blocked_hosts: ['dev.example.com']}).signals, ['nonprod']);
 });
+test('review marks reach the model and are escaped in the matrix', () => {
+  const model = buildModel(job([row('dev.example.com', 'web_alive')], {reviews: {'dev.example.com': {status: 'issue', note: '"><img src=x>'}}}));
+  assert.deepEqual(model.hosts[0].facets.review, ['issue']);
+  const html = matrixHtml({hosts: model.hosts, columnsFrom: model.all, filters: {}, selection: null, limit: 9, quiet: false});
+  assert.ok(html.includes('Có lỗi') && !html.includes('<img'));
+});
 test('names match whole words and need DNS', () => {
   assert.deepEqual(one(row('dev-api.example.com', 'dns_only')).signals, ['nonprod']);
   assert.deepEqual(one(row('device.example.com', 'dns_only')).signals, []);

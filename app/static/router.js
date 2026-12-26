@@ -87,6 +87,10 @@
     $('host-back').href = resultURL(route.job);
     $('host-recheck').disabled = !row || ['queued','running'].includes(job.status);
     $('host-export').disabled = !row;
+    $('host-review').hidden = !row;
+    // Outside the content below, which live updates rebuild while the user may be typing.
+    if (row && $('host-review').dataset.host !== row.hostname) { $('host-review').dataset.host = row.hostname; $('host-review').innerHTML = '<h2>Đánh dấu</h2>' + window.Reviews.slot(row.hostname); }
+    window.Reviews.mount($('host-review'));
     $('host-page-content').innerHTML = row ? window.ReconPanel.detailHTML(job,row) : '<p class="panel-empty">Không có subdomain này trong phiên đã chọn.</p>';
   }
   function renderHistory(jobs) {

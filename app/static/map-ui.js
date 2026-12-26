@@ -29,7 +29,7 @@ function paint(id, html) {
   if (painted.get(id) === html) return;
   painted.set(id, html);
   const root = $(id), active = root.contains(document.activeElement) ? {...document.activeElement.dataset} : null;
-  root.innerHTML = html;
+  window.Reviews.keepTyping(root, () => { root.innerHTML = html; });
   const keys = Object.entries(active || {});
   if (keys.length) [...root.querySelectorAll('button')].find(b => keys.every(([key, value]) => b.dataset[key] === value))?.focus({preventScroll: true});
 }
@@ -99,6 +99,7 @@ function hostPanel(host) {
   const parent = parentOf(host);
   return `<button type="button" class="map-back" data-map-back>← ${parent ? esc(host.key) : 'Danh sách'}</button>
     <h3 class="map-host">${esc(host.id)}</h3><p class="map-state">${swatch(host.status)}${esc(statusOf(host.status)[0])}${host.isNew ? '<span class="tag">Mới</span>' : ''}</p>
+    ${window.Reviews.slot(host.id)}
     ${host.blocked ? '<p>Chỉ trả 403/429 như nhiều host khác: có thể WAF đang chặn máy quét. Thử mở bằng trình duyệt.</p>' : ''}${host.signals.length ? `<h4>Vì sao nên xem · ${host.score}/100</h4><ul class="map-reasons">${host.signals.map(id => `<li>${esc(SIGNALS[id].why)}.<small>${esc(SIGNALS[id].next)}</small></li>`).join('')}</ul>` : '<p>Chưa có tín hiệu đáng chú ý.</p>'}
     ${host.findings.length ? `<h4>Findings · cần xác minh</h4><ul>${host.findings.slice(0, 5).map(f => `<li>${esc(f.name)} <small>${esc(f.severity)}</small></li>`).join('')}</ul>` : ''}
     <dl>${facts.filter(([, value]) => value).map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
@@ -135,6 +136,7 @@ function legend() {
 }
 function filterLabel(dim, value) {
   if (dim === 'signal') return SIGNALS[value].label;
+  if (dim === 'review') return `Đánh dấu: ${window.Reviews.STATES[value]}`;
   const chart = CHARTS.find(c => c.dim === dim);
   return `${chart.title}: ${chart.labels?.[value] || chart.label?.(value) || value}`;
 }
@@ -155,9 +157,13 @@ function charts() {
 }
 
 function refresh() {
-  const showNoise = $('map-noise').checked || $('filter').value === 'unresolved';
+  const showNoise = $('map-noise').checked || $('filter').value === 'unresolved' || (filters.review && filters.review !== 'new');
   model = buildModel(job, group(), showNoise);
-  base = model.all.filter(h => rowIds.has(h.id));
+  // Skipped hosts are done with: leave them out of lists and counts until asked for.
+  base = model.all.filter(h => rowIds.has(h.id) && (h.review !== 'skipped' || filters.review === 'skipped'));
+  const marks = {}; for (const h of model.all) marks[h.review] = (marks[h.review] || 0) + 1;
+  paint('map-review', `<option value="">Tất cả, trừ bỏ qua</option>${Object.entries(window.Reviews.STATES).map(([id, label]) => `<option value="${id}">${label} (${number(marks[id])})</option>`).join('')}`);
+  $('map-review').value = filters.review || '';
   visible = new Set(applyFilters(base, filters).filter(h => showNoise || !h.noise).map(h => h.id));
   const noise = model.all.filter(h => h.noise).length;
   $('map-noise-label').hidden = !noise;
@@ -195,6 +201,7 @@ async function home(jobs, api) {
 }
 
 $('map-side').addEventListener('click', event => {
+  if (event.target.closest('.review-editor')) return;
   const target = event.target.closest('button'); if (!target) return;
   if (target.dataset.mapHost) { selection = {type: 'host', id: target.dataset.mapHost}; camera()?.selectHost(selection.id); }
   else if (target.dataset.mapCluster) { selection = {type: 'cluster', id: target.dataset.mapCluster}; camera()?.selectCluster(selection.id); }
@@ -242,6 +249,11 @@ $('analysis-panel').addEventListener('click', event => {
   refresh();
 });
 $('map-group').addEventListener('change', () => { if (!job) return; selection = null; camera()?.reset(); refresh(); });
+$('map-review').addEventListener('change', event => {
+  if (!job) return;
+  if (event.target.value) filters.review = event.target.value; else delete filters.review;
+  selection = null; limit = PAGE; quiet = !!filters.review; camera()?.reset(); refresh();
+});
 $('map-noise').addEventListener('change', () => { if (job) refresh(); });
 $('map-zoom-in').addEventListener('click', () => map?.zoom(.7));
 $('map-zoom-out').addEventListener('click', () => map?.zoom(1.4));

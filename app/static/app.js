@@ -55,7 +55,7 @@
   const statusRanks=['web_alive','dns_only','not_checked','unresolved','dns_error','blocked_private_ip','out_of_scope','error'];
   function visibleRows() {
     const filter=$('filter').value,order=$('asset-sort').value;
-    const rows=(current?.results||[]).filter(row=>(!filter||(filter.startsWith('change:')?row.change===filter.slice(7):row.status===filter))&&JSON.stringify(row).toLowerCase().includes($('search').value.toLowerCase()));
+    const rows=(current?.results||[]).filter(row=>(!filter||(filter.startsWith('change:')?row.change===filter.slice(7):filter.startsWith('review:')?window.Reviews.of(row.hostname).status===filter.slice(7):row.status===filter))&&(JSON.stringify(row)+window.Reviews.of(row.hostname).note).toLowerCase().includes($('search').value.toLowerCase()));
     const rank=row=>statusRanks.includes(row.status)?statusRanks.indexOf(row.status):statusRanks.length;
     return rows.sort((a,b)=>(order==='hostname'?0:(rank(a)-rank(b))*(order==='status_desc'?-1:1))||((a.hostname>b.hostname)-(a.hostname<b.hostname)));
   }
@@ -128,6 +128,7 @@
     $('progress-fill').style.width = progress.total ? `${100 * progress.done / progress.total}%` : '0%';
     $('phase-label').textContent = current?.status === 'queued' ? 'Phiên đã vào hàng đợi, đang chờ xử lý…' : progress.total ? `Đang kiểm tra hoạt động: ${progress.done} / ${progress.total} hostname` : 'Đang thu thập từ các nguồn dữ liệu. Quá trình này có thể mất vài phút…';
     $('selected').textContent = `${picked.size} đã chọn`;
+    $('review-selected').disabled = !picked.size;
     $('checkAll').disabled = !!running || !all.length; $('checkSelected').disabled = !!running || !picked.size; $('export').disabled = !all.length;
     $('selectAll').disabled = !visible.length; $('selectAll').checked = !!visible.length && visible.every(row => picked.has(row.hostname));
     $('selectAll').indeterminate = visible.some(row => picked.has(row.hostname)) && !$('selectAll').checked;
@@ -141,7 +142,7 @@
     }
     if (window.ReconPanel.tab() === 'assets') $('rows').innerHTML = visible.map(row => {
       const cves = (row.shodan || []).reduce((sum,item) => sum + (item.cves || []).length,0);
-      return `<tr><td><input type="checkbox" class="pick" data-host="${esc(row.hostname)}" aria-label="Chọn ${esc(row.hostname)}" ${picked.has(row.hostname)?'checked':''}></td><td><div class="host-name">${esc(row.hostname)}</div><span class="host-meta">${esc((row.ips || []).join(', ') || 'Chưa có dữ liệu IP')}</span>${row.sources.map(source => `<span class="source-chip">${esc(source)}</span>`).join('')}</td><td><span class="badge ${tones[row.status] || 'neutral'}">${esc(labels[row.status] || row.status)}</span><span class="host-meta">${(row.http || []).map(item => `${item.url.startsWith('https:')?'HTTPS':'HTTP'} ${item.status}`).join(' · ')}</span></td><td>${(row.technologies || []).map(tech => `<span class="tech-chip" title="${esc(tech.evidence)}">${esc(tech.name)}</span>`).join('') || '<span class="host-meta">Chưa xác định</span>'}</td><td><div class="security-count">${(row.findings || []).length} lưu ý</div><div class="security-count ${cves?'cve':''}">${cves} CVE theo IP</div><button class="row-details" data-host="${esc(row.hostname)}">Chi tiết ↗</button></td><td><button class="row-check" data-host="${esc(row.hostname)}" ${running?'disabled':''}>Kiểm tra</button></td></tr>`;
+      return `<tr><td><input type="checkbox" class="pick" data-host="${esc(row.hostname)}" aria-label="Chọn ${esc(row.hostname)}" ${picked.has(row.hostname)?'checked':''}></td><td><div class="host-name">${esc(row.hostname)}</div>${window.Reviews.badge(row.hostname)}<span class="host-meta">${esc((row.ips || []).join(', ') || 'Chưa có dữ liệu IP')}</span>${row.sources.map(source => `<span class="source-chip">${esc(source)}</span>`).join('')}</td><td><span class="badge ${tones[row.status] || 'neutral'}">${esc(labels[row.status] || row.status)}</span><span class="host-meta">${(row.http || []).map(item => `${item.url.startsWith('https:')?'HTTPS':'HTTP'} ${item.status}`).join(' · ')}</span></td><td>${(row.technologies || []).map(tech => `<span class="tech-chip" title="${esc(tech.evidence)}">${esc(tech.name)}</span>`).join('') || '<span class="host-meta">Chưa xác định</span>'}</td><td><div class="security-count">${(row.findings || []).length} lưu ý</div><div class="security-count ${cves?'cve':''}">${cves} CVE theo IP</div><button class="row-details" data-host="${esc(row.hostname)}">Chi tiết ↗</button></td><td><button class="row-check" data-host="${esc(row.hostname)}" ${running?'disabled':''}>Kiểm tra</button></td></tr>`;
     }).join('');
     window.ReconPanel.render(current);
     window.MapUI?.render(current,visible);
@@ -158,7 +159,7 @@
   async function loadJob(id, version = viewVersion) {
     const job = await api('jobs/' + encodeURIComponent(id));
     if (version !== viewVersion) return;
-    current = job; picked = new Set([...picked].filter(host => job.results.some(row => row.hostname === host)));
+    current = window.Reviews.merge(job); picked = new Set([...picked].filter(host => job.results.some(row => row.hostname === host)));
     render(); setConnection('online','Máy chủ trực tuyến');
   }
   async function checkHosts(hosts) {
@@ -187,6 +188,12 @@
   });
   $('rows').addEventListener('change',event => { if (!event.target.matches('.pick')) return; event.target.checked ? picked.add(event.target.dataset.host) : picked.delete(event.target.dataset.host); render(); });
   $('rows').addEventListener('click',event => { const check = event.target.closest('.row-check'), details = event.target.closest('.row-details'); if (check) checkHosts([check.dataset.host]); if (details) showDetails(details.dataset.host); });
+  $('review-selected').addEventListener('change',async event => {
+    const status = event.target.value, hosts = [...picked]; event.target.value = '';
+    if (!status || !hosts.length) return;
+    clearError();
+    try { await window.Reviews.save(hosts,{status}); picked.clear(); render(); } catch (error) { showError(error); }
+  });
   $('checkAll').addEventListener('click',() => checkHosts(null));
   $('checkSelected').addEventListener('click',() => { if (picked.size) checkHosts([...picked]); });
   $('selectAll').addEventListener('change',event => { visibleRows().forEach(row => event.target.checked ? picked.add(row.hostname) : picked.delete(row.hostname)); render(); });
@@ -236,8 +243,9 @@
   },2000);
   labels.partial = 'Hoàn tất một phần'; labels.cancelled = 'Đã dừng'; labels.out_of_scope = 'Ngoài scope';
   tones.partial = 'pending'; tones.cancelled = 'neutral'; tones.out_of_scope = 'neutral';
-  for (const [value,text] of [['out_of_scope','Ngoài scope'],['change:new','Tài sản mới'],['change:changed','Tài sản thay đổi']]) { const option = document.createElement('option'); option.value = value; option.textContent = text; $('filter').append(option); }
+  for (const [value,text] of [['out_of_scope','Ngoài scope'],['change:new','Tài sản mới'],['change:changed','Tài sản thay đổi'],...Object.entries(window.Reviews.STATES).map(([id,label])=>['review:'+id,'Đánh dấu: '+label])]) { const option = document.createElement('option'); option.value = value; option.textContent = text; $('filter').append(option); }
   window.ExportUI.init({api});
+  window.Reviews.init({api,getJob:()=>current,render});
   window.ScanSummary.init({api});
   window.ReconPanel.init({api,getJob:() => current,reload:async (id,keepRoute=false) => {viewVersion++; await loadJob(id); await loadHistory();if(!keepRoute)window.AppRouter.navigate(window.AppRouter.resultURL(id));},onError:showError,render});
   window.HomeDashboard.init({api,onError:showError});

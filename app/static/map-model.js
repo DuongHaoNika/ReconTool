@@ -38,7 +38,7 @@ export function buildModel(job, group = 'priority', showNoise = false) {
   const clusters = new Map(), loose = [], blocked = new Set(job.blocked_hosts || []);
   const all = (job.results || []).map(row => {
     const host = {
-      id: row.hostname, row, status: row.status, blocked: blocked.has(row.hostname), isNew: !!job.baseline_id && row.change === 'new',
+      id: row.hostname, row, status: row.status, blocked: blocked.has(row.hostname), review: job.reviews?.[row.hostname]?.status || 'new', note: job.reviews?.[row.hostname]?.note || '', isNew: !!job.baseline_id && row.change === 'new',
       endpoints: endpoints.get(row.hostname) || 0, findings: findings.get(row.hostname) || [], parameterised: parameterised.get(row.hostname) || 0
     };
     return Object.assign(host, analyse(host, job));
