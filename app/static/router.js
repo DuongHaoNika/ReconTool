@@ -87,6 +87,10 @@
     $('host-back').href = resultURL(route.job);
     $('host-recheck').disabled = !row || ['queued','running'].includes(job.status);
     $('host-export').disabled = !row;
+    $('host-review').hidden = !row;
+    // Outside the content below, which live updates rebuild while the user may be typing.
+    if (row && $('host-review').dataset.host !== row.hostname) { $('host-review').dataset.host = row.hostname; $('host-review').innerHTML = '<h2>Đánh dấu</h2>' + window.Reviews.slot(row.hostname); }
+    window.Reviews.mount($('host-review'));
     $('host-page-content').innerHTML = row ? window.ReconPanel.detailHTML(job,row) : '<p class="panel-empty">Không có subdomain này trong phiên đã chọn.</p>';
   }
   function renderHistory(jobs) {
@@ -94,7 +98,7 @@
     const rows = jobs.filter(j => (!status || j.status === status) && j.domain.toLowerCase().includes(term));
     const labels = {queued:'Đang đợi',running:'Đang chạy',completed:'Hoàn tất',partial:'Một phần',failed:'Lỗi',cancelled:'Đã dừng',interrupted:'Gián đoạn'};
     const tones = {queued:'pending',running:'pending',completed:'success',partial:'pending',failed:'danger'};
-    $('history-rows').innerHTML = rows.map(j => `<tr><td><a data-route class="history-job-link" href="${resultURL(j.id)}">${esc(j.domain)}</a><span class="host-meta">${esc(j.id.slice(0,8))}</span></td><td><span class="badge ${tones[j.status] || 'neutral'}">${esc(labels[j.status] || j.status)}</span></td><td>${esc(new Date(j.created_at).toLocaleString('vi-VN'))}</td><td>${j.result_count ?? '—'}</td><td>${j.endpoint_count ?? '—'}</td><td><a data-route class="button secondary compact" href="${resultURL(j.id)}">Mở kết quả ↗</a></td></tr>`).join('');
+    $('history-rows').innerHTML = rows.map(j => `<tr><td><a data-route class="history-job-link" href="${resultURL(j.id)}">${esc(j.domain)}</a><span class="host-meta">${esc(j.id.slice(0,8))}</span></td><td><span class="badge ${tones[j.status] || 'neutral'}">${esc(labels[j.status] || j.status)}</span></td><td>${esc(new Date(j.created_at).toLocaleString('vi-VN'))}</td><td>${j.result_count ?? '—'}</td><td>${j.endpoint_count ?? '—'}</td><td><a data-route class="button secondary compact" href="${resultURL(j.id)}">Mở kết quả ↗</a> <button type="button" class="button quiet compact delete-button" data-delete-job="${esc(j.id)}" aria-label="Xóa phiên ${esc(j.domain)}" ${['queued','running'].includes(j.status)?'disabled title="Dừng phiên trước khi xóa"':''}>Xóa</button></td></tr>`).join('');
     $('history-empty').hidden = !!rows.length;
   }
   function authLink() {

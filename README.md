@@ -21,7 +21,7 @@ Mở http://localhost:8000. Nếu Docker báo `ports are not available` (Windows
 | `/history` | Lịch sử, tìm/lọc phiên và mở kết quả |
 | `/connections` | Nhập token, xem API key đã cấu hình và trạng thái công cụ/dịch vụ |
 | `/results/{job_id}` | Tài sản và tiến độ của một phiên |
-| `/results/{job_id}/map` | Phân tích phiên: tín hiệu, bản đồ 3D và biểu đồ |
+| `/results/{job_id}/map` | Phân tích phiên: tín hiệu, ma trận / ô khối / bản đồ 3D và biểu đồ |
 | `/results/{job_id}/endpoints` | Endpoint của phiên |
 | `/results/{job_id}/findings` | Findings của phiên |
 | `/results/{job_id}/gallery` | Ảnh của phiên |
@@ -32,11 +32,18 @@ Thanh điều hướng có bốn mục: **Quét mới** (`/subdomains`), **Tổn
 
 **Phân tích** giúp chọn host nên xem trước:
 
-- **Tín hiệu:** finding, CNAME treo, CVE theo IP, lộ IP nội bộ, tên quản trị/thử nghiệm, 401/403, 5xx, tham số, tài sản mới, chỉ có HTTP. Mỗi tín hiệu có trọng số trong `app/static/insights.js`; điểm chỉ là gợi ý thứ tự, không phải lỗ hổng đã xác nhận. Điểm này tính trên trình duyệt và tách biệt với điểm của bước Ưu tiên / tham số.
-- **Bản đồ:** mặc định xem theo mức ưu tiên (cao, to và gần tâm là nên xem trước; mỗi múi là một lý do). Có thể chuyển sang cụm IP, CNAME hoặc công nghệ. Host không phân giải và không có tín hiệu được ẩn sẵn.
+- **Tín hiệu:** finding, CNAME treo (dịch vụ có thể đăng ký lại tên), CNAME hỏng, CVE theo IP, lộ IP nội bộ, tên quản trị/thử nghiệm, 401/403, 5xx, tham số, tài sản mới, chỉ có HTTP. Mỗi tín hiệu có trọng số trong `app/static/insights.js`; điểm chỉ là gợi ý thứ tự, không phải lỗ hổng đã xác nhận. Điểm này tính trên trình duyệt và tách biệt với điểm của bước Ưu tiên / tham số.
+- **Bị WAF chặn:** khi từ 10 host và từ 30% host web trở lên chỉ trả 403/429, phiên hiện cảnh báo, các 403 đó không cộng điểm và quét sâu bỏ qua những host này (trừ host bạn tự chọn).
+- **Thứ tự quét sâu:** host trả 2xx trước, rồi 401/chuyển hướng nội bộ, lỗi, cuối cùng là host chỉ chuyển hướng ra ngoài. Mỗi host được một URL trước khi host nào có URL thứ hai. Logic ở `app/targets.py`.
+- **Đánh dấu và ghi chú:** mỗi host có trạng thái *Chưa xem / Đang xem / Có lỗi / Bỏ qua* và một ghi chú tự lưu. Dữ liệu lưu theo hostname nên giữ nguyên khi quét lại hoặc xóa phiên. Host bỏ qua được ẩn khỏi tab Phân tích. Khi xuất, chọn cột *Đánh dấu* / *Ghi chú của bạn*; báo cáo đầy đủ không kèm ghi chú.
+- **Kiểu hiển thị:** trình duyệt nhớ kiểu chọn lần cuối. Bộ lọc và host đang chọn được giữ khi đổi kiểu.
+  - **Ma trận** (mặc định): mỗi hàng là một host xếp theo điểm, mỗi cột là một tín hiệu. Bấm tên cột để lọc.
+  - **Ô khối:** mỗi khối là một nhóm, mỗi ô là một host, màu theo trạng thái. Nhóm rất nhỏ được nới khối cho dễ đọc; số lượng xem theo số ô.
+  - **3D:** bản đồ tương tác, cần WebGL.
+- **Bản đồ 3D:** mặc định xem theo mức ưu tiên (cao, to và gần tâm là nên xem trước; mỗi múi là một lý do). Có thể chuyển sang cụm IP, CNAME hoặc công nghệ. Host không phân giải và không có tín hiệu được ẩn sẵn.
 - **Biểu đồ:** phễu khám phá, mã HTTP, loại host, IP dùng chung, công nghệ, nguồn. Bấm một cột để lọc bản đồ, danh sách và các biểu đồ còn lại.
 
-Danh sách và biểu đồ dùng được bằng bàn phím và khi trình duyệt không có WebGL. Three.js 0.180.0 nằm trong `app/static/vendor/three`, chỉ tải khi cần. Kiểm tra logic: `node --test tests/insights.test.mjs`; kiểm tra giao diện: `python scripts/map_smoke.py`.
+Khi trình duyệt không có WebGL, nút 3D bị tắt và hai kiểu 2D vẫn dùng được. Danh sách, ma trận và biểu đồ dùng được bằng bàn phím. Three.js 0.180.0 nằm trong `app/static/vendor/three`, chỉ tải khi cần. Kiểm tra logic: `node --test tests/insights.test.mjs`; kiểm tra giao diện: `python scripts/map_smoke.py`.
 
 Trang gốc `/` chuyển đến `/home`. Có thể copy URL, mở tab mới, tải lại trực tiếp hoặc dùng Back/Forward. Điều hướng nội bộ giữ token trong bộ nhớ trang; tải lại/mở tab mới cần nhập token nếu máy chủ yêu cầu. Khi mở URL được chia sẻ rồi đến Kết nối để nhập token, hệ thống quay lại URL ban đầu sau khi kết nối thành công. Chuyển trang chỉ đọc dữ liệu đã lưu, không tự khởi chạy quét.
 
@@ -76,6 +83,10 @@ Không chọn chương trình thì scope mặc định là domain gốc và `*.d
 - **Chạy tiếp** (`POST /api/jobs/{id}/resume`) dùng cho phiên gián đoạn, đã dừng, lỗi hoặc một phần: giữ host và bước đã xong, chỉ làm phần còn lại. Tiến độ lưu ở `/data/runs/{id}/checkpoint.json`.
 - Worker khởi động lại sẽ tự chạy tiếp phiên đang chạy dở, tối đa 3 lần mỗi phiên. Phiên bạn bấm **Dừng** không tự chạy lại.
 - Thời gian ước tính (`GET /api/estimate`) chỉ để tham khảo, giả định 40% host có DNS; sau bước kiểm tra được tính lại bằng số thật.
+
+### Xóa phiên
+
+Bấm **Xóa** trong **Phiên quét** hoặc ở trang kết quả (`DELETE /api/jobs/{id}`). Dữ liệu phiên, ảnh chụp và checkpoint bị xóa vĩnh viễn. Phiên đang chạy hoặc đang đợi phải **Dừng** trước.
 
 ### Telegram
 

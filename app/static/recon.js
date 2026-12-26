@@ -96,7 +96,7 @@
   }
   function render(job) {
     current = job; const busy = ['queued','running'].includes(job?.status);
-    $('repeat-job').disabled = !job || busy; $('stop-job').hidden = !busy;
+    $('repeat-job').disabled = !job || busy; $('stop-job').hidden = !busy; $('delete-job').hidden = !job || busy;
     $('stage-list').innerHTML = (job?.stages || []).map(s => `<span class="stage-pill ${esc(s.status)}" title="${esc(s.error || s.version || '')}">${esc(s.name)} · ${esc({queued:'đang đợi',running:'đang chạy',completed:'xong',partial:'một phần',failed:'lỗi',cancelled:'đã dừng',skipped:'bỏ qua'}[s.status] || s.status)}${s.status === 'running' && s.progress ? ` ${s.progress.done}/${s.progress.total}` : s.count !== undefined ? ' (' + s.count + ')' : ''}</span>`).join('');
     const resumable = {interrupted:'Chạy tiếp',cancelled:'Chạy tiếp',failed:'Chạy tiếp',partial:'Chạy tiếp phần lỗi'}[job?.status];
     $('resume-job').hidden = !resumable; $('resume-job').textContent = resumable || '';

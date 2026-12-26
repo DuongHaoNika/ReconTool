@@ -35,10 +35,10 @@ export function buildModel(job, group = 'priority', showNoise = false) {
   const endpoints = new Map(), findings = new Map(), parameterised = new Map();
   for (const item of job.endpoints || []) { const h = itemHost(item); endpoints.set(h, (endpoints.get(h) || 0) + 1); if (item.parameters?.length) parameterised.set(h, (parameterised.get(h) || 0) + 1); }
   for (const item of job.scan_findings || []) { const h = itemHost(item); findings.set(h, [...(findings.get(h) || []), item]); }
-  const clusters = new Map(), loose = [];
+  const clusters = new Map(), loose = [], blocked = new Set(job.blocked_hosts || []);
   const all = (job.results || []).map(row => {
     const host = {
-      id: row.hostname, row, status: row.status, isNew: !!job.baseline_id && row.change === 'new',
+      id: row.hostname, row, status: row.status, blocked: blocked.has(row.hostname), review: job.reviews?.[row.hostname]?.status || 'new', note: job.reviews?.[row.hostname]?.note || '', isNew: !!job.baseline_id && row.change === 'new',
       endpoints: endpoints.get(row.hostname) || 0, findings: findings.get(row.hostname) || [], parameterised: parameterised.get(row.hostname) || 0
     };
     return Object.assign(host, analyse(host, job));

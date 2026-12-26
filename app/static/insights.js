@@ -1,17 +1,18 @@
 // Turns stored observations into review signals and chart facets. Pure functions, no DOM.
 // Signals are hints about where to look first, not confirmed vulnerabilities.
 export const SIGNALS = {
-  finding: {label: 'Finding tự động', weight: 45, why: 'Công cụ quét báo có phát hiện', next: 'Mở kết quả và xác minh bằng chứng.'},
-  takeover: {label: 'CNAME treo', weight: 40, why: 'CNAME trỏ ra dịch vụ ngoài nhưng không phân giải', next: 'Kiểm tra dịch vụ đích còn được sở hữu không.'},
-  cve: {label: 'CVE theo IP', weight: 30, why: 'Shodan ghi nhận CVE ở IP này', next: 'Đối chiếu phiên bản thật; CVE thuộc IP, chưa chắc thuộc host.'},
-  internal: {label: 'Lộ IP nội bộ', weight: 25, why: 'DNS trả về IP không công khai', next: 'Xem bản ghi DNS có để lộ sơ đồ mạng nội bộ không.'},
-  admin: {label: 'Quản trị / nội bộ', weight: 20, why: 'Tên gợi ý trang quản trị, đăng nhập hoặc công cụ nội bộ', next: 'Xem trang có yêu cầu đăng nhập đúng cách không.'},
-  nonprod: {label: 'Môi trường thử nghiệm', weight: 20, why: 'Tên gợi ý dev, test, staging hoặc tương tự', next: 'Tìm chế độ debug, dữ liệu mẫu, cấu hình lỏng hơn bản chính.'},
-  input: {label: 'Có tham số', weight: 15, why: 'Có endpoint nhận tham số', next: 'Xem nhóm route và tham số trong kết quả host.'},
-  restricted: {label: 'Chặn truy cập 401/403', weight: 15, why: 'Máy chủ từ chối truy cập', next: 'Xác định đây là ứng dụng thật hay chỉ là WAF/CDN chặn.'},
-  error5xx: {label: 'Lỗi máy chủ 5xx', weight: 15, why: 'Máy chủ trả lỗi', next: 'Xem trang lỗi có lộ thông tin hay cấu hình hỏng không.'},
-  fresh: {label: 'Mới xuất hiện', weight: 15, why: 'Chưa có trong phiên trước', next: 'Tài sản mới thường ít được rà soát hơn.'},
-  plain: {label: 'Chỉ có HTTP', weight: 10, why: 'Trả nội dung qua HTTP, không thấy HTTPS', next: 'Xem có trang đăng nhập hoặc dữ liệu nhạy cảm qua HTTP không.'}
+  finding: {short: 'Finding', label: 'Finding tự động', weight: 45, why: 'Công cụ quét báo có phát hiện', next: 'Mở kết quả và xác minh bằng chứng.'},
+  takeover: {short: 'CNAME treo', label: 'CNAME treo', weight: 40, why: 'CNAME trỏ tới dịch vụ cho phép đăng ký lại tên, và tên đó không còn phân giải', next: 'Kiểm tra dịch vụ đích còn được sở hữu không.'},
+  cve: {short: 'CVE', label: 'CVE theo IP', weight: 30, why: 'Shodan ghi nhận CVE ở IP này', next: 'Đối chiếu phiên bản thật; CVE thuộc IP, chưa chắc thuộc host.'},
+  internal: {short: 'IP nội bộ', label: 'Lộ IP nội bộ', weight: 25, why: 'DNS trả về IP không công khai', next: 'Xem bản ghi DNS có để lộ sơ đồ mạng nội bộ không.'},
+  admin: {short: 'Quản trị', label: 'Quản trị / nội bộ', weight: 20, why: 'Tên gợi ý trang quản trị, đăng nhập hoặc công cụ nội bộ', next: 'Xem trang có yêu cầu đăng nhập đúng cách không.'},
+  nonprod: {short: 'Thử nghiệm', label: 'Môi trường thử nghiệm', weight: 20, why: 'Tên gợi ý dev, test, staging hoặc tương tự', next: 'Tìm chế độ debug, dữ liệu mẫu, cấu hình lỏng hơn bản chính.'},
+  input: {short: 'Tham số', label: 'Có tham số', weight: 15, why: 'Có endpoint nhận tham số', next: 'Xem nhóm route và tham số trong kết quả host.'},
+  restricted: {short: '401/403', label: 'Chặn truy cập 401/403', weight: 15, why: 'Máy chủ từ chối truy cập', next: 'Xác định đây là ứng dụng thật hay chỉ là WAF/CDN chặn.'},
+  error5xx: {short: '5xx', label: 'Lỗi máy chủ 5xx', weight: 15, why: 'Máy chủ trả lỗi', next: 'Xem trang lỗi có lộ thông tin hay cấu hình hỏng không.'},
+  stale: {short: 'CNAME hỏng', label: 'CNAME hỏng', weight: 15, why: 'CNAME trỏ ra tên miền ngoài không còn phân giải', next: 'Kiểm tra tên miền đích đã hết hạn chưa, và ai đang quản lý dịch vụ đó.'},
+  fresh: {short: 'Mới', label: 'Mới xuất hiện', weight: 15, why: 'Chưa có trong phiên trước', next: 'Tài sản mới thường ít được rà soát hơn.'},
+  plain: {short: 'Chỉ HTTP', label: 'Chỉ có HTTP', weight: 10, why: 'Trả nội dung qua HTTP, không thấy HTTPS', next: 'Xem có trang đăng nhập hoặc dữ liệu nhạy cảm qua HTTP không.'}
 };
 const set = text => new Set(text.split(' '));
 const NONPROD = set('dev devel development test testing tst staging stage stg uat sit integ int qa sandbox beta alpha canary demo preprod nonprod preview');
@@ -36,23 +37,35 @@ function techName(name) {
   if (!spelling.has(key)) spelling.set(key, String(name));
   return spelling.get(key);
 }
+// Services where anyone can register a released name, so an unresolved target may be claimable.
+const CLAIMABLE = /(^|\.)(azurewebsites\.net|cloudapp\.net|cloudapp\.azure\.com|trafficmanager\.net|azureedge\.net|azure-api\.net|azurecontainer\.io|azurecr\.io|azurehdinsight\.net|(blob\.core|database|search|servicebus|redis\.cache)\.windows\.net|elasticbeanstalk\.com)$/;
+// Names here are assigned by the provider or tied to a contract; a dead one is leftover DNS, not a lead.
+const ASSIGNED = /(^|\.)(edgekey(-staging)?\.net|edgesuite(-staging)?\.net|akamai[a-z-]*\.net|cloudfront\.net|amazonaws\.com|lync\.com|outlook\.com|office\.com)$/;
+function danglingCname(row, domain) {
+  if (!['unresolved', 'dns_error'].includes(row.status)) return null;
+  const chain = (row.dnsx?.cname || []).map(name => name.toLowerCase().replace(/\.$/, '')).filter(name => name !== domain && !name.endsWith('.' + domain));
+  if (chain.some(name => CLAIMABLE.test(name))) return 'takeover';
+  return !chain.length || ASSIGNED.test(chain.at(-1)) ? null : 'stale';
+}
 const any = (list, wanted) => list.some(word => wanted.has(word));
 
 export function analyse(host, job) {
   const row = host.row, domain = (job.domain || '').toLowerCase(), tokens = words(host.id, domain);
   const responses = [...(row.http || []), ...(row.httpx || [])].map(h => ({url: String(h.url || ''), code: Number(h.status_code ?? h.status)})).filter(h => h.code);
-  const codes = [...new Set(responses.map(h => h.code))], cname = (row.dnsx?.cname?.[0] || '').toLowerCase().replace(/\.$/, '');
+  const codes = [...new Set(responses.map(h => h.code))], dangling = danglingCname(row, domain);
   const web = row.status === 'web_alive';
   const resolved = web || ['dns_only', 'blocked_private_ip'].includes(row.status) || !!row.ips?.length;
   const found = {
     finding: host.findings.length > 0,
-    takeover: !!cname && cname !== domain && !cname.endsWith('.' + domain) && ['unresolved', 'dns_error'].includes(row.status),
+    takeover: dangling === 'takeover',
+    stale: dangling === 'stale',
     cve: (row.shodan || []).some(s => s.cves?.length),
     internal: row.status === 'blocked_private_ip',
     admin: resolved && any(tokens, ADMIN),
     nonprod: resolved && any(tokens, NONPROD),
     input: host.parameterised > 0,
-    restricted: codes.some(c => c === 401 || c === 403),
+    // When a WAF refuses the scanner everywhere, a 403 says nothing about this host.
+    restricted: !host.blocked && codes.some(c => c === 401 || c === 403),
     error5xx: codes.some(c => c >= 500),
     // The first scan of a domain marks every host as new, which says nothing.
     fresh: !!job.baseline_id && row.change === 'new',
@@ -65,7 +78,7 @@ export function analyse(host, job) {
     signals, score, level: score >= 35 ? 'high' : score >= 15 ? 'medium' : score ? 'low' : 'none',
     noise: row.status === 'unresolved' && !signals.length,
     facets: {
-      signal: signals, stage: stages, http: codes.map(String), ip: row.ips?.length ? [row.ips[0]] : [],
+      review: [host.review || 'new'], signal: signals, stage: stages, http: codes.map(String), ip: row.ips?.length ? [row.ips[0]] : [],
       name: resolved ? [NAMES.find(([, wanted]) => any(tokens, wanted))?.[0] || 'Khác'] : [],
       source: [[...(row.sources || [])].sort().join(' + ')].filter(Boolean),
       tech: [...new Set((row.technologies || []).map(t => techName(t.name)))]

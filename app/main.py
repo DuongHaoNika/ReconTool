@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.targets import blocked_hosts, session_warnings
 from app.scanner import MAX_HOSTS, discover, hostname, in_scope, inspect_host
 from app.policy import Program, Scope
 from app.pipeline import compare, run_pipeline
@@ -29,7 +30,7 @@ from app.research import triage
 from app.advanced import asset_discovery
 from app import telegram
 from app.burp import MAX_IMPORT, import_issues, burp_targets
-from app.exporting import STATUSES, STATUS_LABELS, LABELS, DEFAULT_FIELDS, filter_status, sorted_rows
+from app.exporting import REVIEW_FIELDS, REVIEW_LABELS, STATUSES, STATUS_LABELS, LABELS, DEFAULT_FIELDS, filter_status, sorted_rows
 
 DATA = Path(os.getenv('DATA_DIR', 'data'))
 DATA.mkdir(parents=True, exist_ok=True)
@@ -45,6 +46,8 @@ def init_db():
         conn.execute('CREATE TABLE IF NOT EXISTS programs (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS schedules (id TEXT PRIMARY KEY, body TEXT NOT NULL)')
         conn.execute('CREATE TABLE IF NOT EXISTS controls (id TEXT PRIMARY KEY)')
+        # Keyed by hostname, not by session: marks and notes outlive rescans and deleted sessions.
+        conn.execute('CREATE TABLE IF NOT EXISTS reviews (hostname TEXT PRIMARY KEY, body TEXT NOT NULL)')
 
 
 def is_cancelled(job_id):
@@ -365,9 +368,51 @@ def get_job_status():
     return [json.loads(r[0])['status'] in ('queued', 'running') for r in rows]
 
 
+class ReviewRequest(BaseModel):
+    hosts: list[str] = Field(min_length=1, max_length=MAX_HOSTS)
+    status: Literal['new', 'reviewing', 'issue', 'skipped'] | None = None
+    note: str | None = Field(default=None, max_length=4000)
+
+    @field_validator('hosts')
+    @classmethod
+    def valid_hosts(cls, values):
+        return list(dict.fromkeys(hostname(value) for value in values))
+
+    @model_validator(mode='after')
+    def one_change(self):
+        if self.status is None and self.note is None:
+            raise ValueError('Cần trạng thái hoặc ghi chú')
+        if self.note is not None and len(self.hosts) > 1:
+            raise ValueError('Ghi chú chỉ lưu cho từng host')
+        return self
+
+
+def reviews_for(domain):
+    with connection() as conn:
+        return {host: json.loads(body) for host, body in conn.execute('SELECT hostname, body FROM reviews') if in_scope(host, domain)}
+
+
+@app.put('/api/reviews')
+def save_reviews(body: ReviewRequest):
+    change = {k: v for k, v in (('status', body.status), ('note', body.note)) if v is not None}
+    saved = {}
+    with connection() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        for host in body.hosts:
+            row = conn.execute('SELECT body FROM reviews WHERE hostname=?', (host,)).fetchone()
+            saved[host] = {'status': 'new', 'note': '', **(json.loads(row[0]) if row else {}), **change, 'updated_at': datetime.now(timezone.utc).isoformat()}
+            conn.execute('INSERT OR REPLACE INTO reviews VALUES (?,?)', (host, json.dumps(saved[host], ensure_ascii=False)))
+    return saved
+
+
+def present(job):
+    """A session as the UI needs it; the additions are never stored in the job."""
+    return {**job, 'warnings': session_warnings(job), 'blocked_hosts': sorted(blocked_hosts(job['results'])), 'reviews': reviews_for(job['domain'])}
+
+
 @app.get('/api/jobs/{job_id}')
 def job_detail(job_id: str):
-    return get_job(job_id)
+    return present(get_job(job_id))
 
 
 @app.post('/api/jobs/{job_id}/check', status_code=202)
@@ -391,7 +436,7 @@ async def check_job(job_id: str, body: CheckRequest):
     save(job)
     if os.getenv('WORKER_MODE') != 'external':
         schedule(drive(job, hosts=body.hosts, shodan=body.shodan))
-    return job
+    return present(job)
 
 
 @app.post('/api/jobs/{job_id}/research')
@@ -463,6 +508,14 @@ async def drive(job, discover_request=None, hosts=None, shodan=False):
     await telegram.notify_job(job)
 
 
+def kept_warnings(job):
+    """Warnings that still hold after a resume: everything except what the repeated work will report again."""
+    if not (job.get('run') or {}).get('discovered', bool(job['results'])):
+        return []
+    repeated = tuple(s['name'] + ':' for s in job.get('stages', []) if s['status'] != 'completed' and job.get('options', {}).get(s['name']))
+    return [w for w in job.get('warnings', []) if not w.startswith((*repeated, 'Lỗi xử lý:', 'Worker:'))]
+
+
 def prepare_resume(job):
     """Queue a stopped job so execute() skips discovery, hosts and stages that already finished."""
     if not job.get('request') and job.get('action') != 'check':
@@ -472,7 +525,7 @@ def prepare_resume(job):
         job['run'] = {'started_at': '', 'discovered': bool(job['results'])}
         Checkpoint(DATA, job['id']).reset()
     job['scope'] = job.get('scope') or {'include': [job['domain'], '*.' + job['domain']], **DEFAULT_SCOPE}
-    job['resume'], job['status'], job['warnings'], job['stage_progress'] = True, 'queued', [], None
+    job['resume'], job['status'], job['warnings'], job['stage_progress'] = True, 'queued', kept_warnings(job), None
     job.pop('resume_on_start', None)
 
 
@@ -509,6 +562,22 @@ async def test_telegram():
 def estimate_scan(hosts: int = Query(default=100, ge=1, le=MAX_HOSTS), tools: str = '', max_urls: int = Query(default=100, ge=1, le=1000), nuclei_profile: str = 'technology', check: bool = True, program_id: str | None = None):
     scope = record('programs', program_id) if program_id else DEFAULT_SCOPE
     return estimate(hosts, {**{name: True for name in tools.split(',') if name}, 'max_urls': max_urls, 'nuclei_profile': nuclei_profile}, scope, check)
+
+
+@app.delete('/api/jobs/{job_id}', status_code=204)
+def delete_job(job_id: str):
+    get_job(job_id)
+    with connection() as conn:
+        # Checked inside the DELETE so a scan that starts meanwhile is never removed under the worker.
+        removed = conn.execute("DELETE FROM jobs WHERE id=? AND json_extract(body,'$.status') NOT IN ('queued','running')", (job_id,)).rowcount
+        if removed:
+            conn.execute('DELETE FROM controls WHERE id=?', (job_id,))
+    if not removed:
+        raise HTTPException(409, 'Phiên đang chạy hoặc đang đợi. Bấm Dừng trước khi xóa.')
+    runs = (DATA / 'runs').resolve()
+    folder = (runs / job_id).resolve()
+    if folder.parent == runs:
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 @app.post('/api/jobs/{job_id}/cancel')
@@ -632,7 +701,7 @@ def host_report(job, host):
 
 def export_schema(job, dataset):
     if dataset == 'assets':
-        return list(export_rows({'results': [{'hostname': '', 'status': '', 'sources': []}]})[0])
+        return list(export_rows({'results': [{'hostname': '', 'status': '', 'sources': []}]})[0]) + list(REVIEW_FIELDS)
     else:
         rows = job.get('scan_findings' if dataset == 'findings' else dataset, [])
         fallback = DEFAULT_FIELDS[dataset]
@@ -660,14 +729,23 @@ def export(job_id: str, fmt: Literal['xlsx', 'txt', 'pdf', 'json', 'csv'], datas
     job = {**job, 'results': sorted_rows(job['results'], job['results'], sort)}
     datasets = {'assets': export_rows(job), 'endpoints': flat_rows(job.get('endpoints', [])), 'findings': flat_rows(job.get('scan_findings', [])), 'changes': flat_rows(job.get('changes', []))}
     rows = sorted_rows(datasets[dataset], job['results'], sort)
+    # Notes are private working notes: exported only when their column is chosen, never in the full report.
+    marks = {}
+    if dataset == 'assets' and set(selected_columns or ()) & set(REVIEW_FIELDS):
+        marks = {name: {'review': REVIEW_LABELS[r['status']], 'review_note': r['note']} for name, r in reviews_for(job['domain']).items()}
+    unmarked = {'review': REVIEW_LABELS['new'], 'review_note': ''}
+
+    def project(row):
+        extra = marks.get(row.get('hostname'), unmarked) if dataset == 'assets' else {}
+        return {key: {**row, **extra}.get(key, '') for key in selected_columns}
     if selected_columns is not None:
-        rows = [{key: row.get(key, '') for key in selected_columns} for row in rows]
+        rows = [project(row) for row in rows]
     headers = selected_columns or (list(rows[0]) if rows else fields)
     report_name = job.get('export_host', job['domain'])
     output = io.BytesIO()
     if fmt == 'json':
         raw_rows = sorted_rows(job.get('results' if dataset == 'assets' else 'scan_findings' if dataset == 'findings' else dataset, []), job['results'], sort)
-        payload = [{key: row.get(key, '') for key in selected_columns} for row in raw_rows] if selected_columns is not None else job if dataset == 'assets' else raw_rows
+        payload = [project(row) for row in raw_rows] if selected_columns is not None else job if dataset == 'assets' else raw_rows
         data, mime = json.dumps(payload, ensure_ascii=False, indent=2).encode(), 'application/json'
     elif fmt in ('txt', 'csv'):
         if host is not None and dataset == 'assets' and selected_columns is None:
@@ -711,7 +789,7 @@ def export(job_id: str, fmt: Literal['xlsx', 'txt', 'pdf', 'json', 'csv'], datas
             if host is not None:
                 notes.append(['Export hostname', report_name])
             notes.append(['Status', job['status']])
-            notes.append(['Warnings', '; '.join(job['warnings'])])
+            notes.append(['Warnings', '; '.join(session_warnings(job))])
             notes.append(['CVE attribution', 'Shodan CVEs are IP-level and unverified for hostname.'])
         book.save(output)
         data, mime = output.getvalue(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -736,7 +814,7 @@ def export(job_id: str, fmt: Literal['xlsx', 'txt', 'pdf', 'json', 'csv'], datas
             story.append(Paragraph(escape('Asset filter: ' + status), styles['Normal']))
         if not rows:
             story.append(Paragraph('No matching rows.', styles['Normal']))
-        for warning in job['warnings'] if selected_columns is None else []:
+        for warning in session_warnings(job) if selected_columns is None else []:
             story.append(Paragraph(escape(warning), styles['Normal']))
         for row in rows:
             story.extend([Spacer(1, 12), Paragraph(escape(row.get('hostname', row.get('url', dataset))), styles['Heading2'])])

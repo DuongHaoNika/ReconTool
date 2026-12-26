@@ -11,6 +11,7 @@ from app.policy import Scope, ScopeProxy
 from app.runstate import Checkpoint, PartialStage, run_batches
 from app.toolrunner import VERSIONS, ToolTimeout, header_args, json_lines, run_tool
 from app.advanced import arjun_parameters
+from app.targets import base_url, blocked_hosts, endpoint_order, host_rank, scan_urls
 from app.research import tcp_ports, javascript_recon, verify_endpoints, triage
 
 ROOT = Path(__file__).parent
@@ -62,6 +63,10 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
     cap = options.get('max_urls', 300)
     timeout, gap = options.get('timeout', 180), 1 / scope.rate
     checkpoint = Checkpoint(data_dir, job['id'])
+
+    def denied():
+        # Hosts the user picked by hand are always scanned.
+        return blocked_hosts(job.get('results', [])) if job.get('selection') is None else set()
 
     async def stage(name, action, limit=None):
         """Batched stages bound each tool call themselves; pass limit for stages that run as one piece."""
@@ -161,7 +166,7 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
         return await batches('dnsx', sorted(hosts), max(50, min(250, scope.rate * 25)), lambda names: tool(apply, 'dnsx', args, stdin='\n'.join(names), timeout=budget(names), cwd=work))
 
     await stage('dnsx', dns_stage)
-    await stage('ports', lambda: tcp_ports(selected, scope, cap, cancelled), limit=min(cap, 100, len(selected)) * (10 + len(scope.ports) * (gap + 3)))
+    await stage('ports', lambda: tcp_ports(sorted((r for r in selected if r['hostname'] not in denied()), key=host_rank), scope, cap, cancelled), limit=min(cap, 100, len(selected)) * (10 + len(scope.ports) * (gap + 3)))
 
     async with ScopeProxy(scope, hosts) as proxy:
         async def http_stage():
@@ -187,14 +192,14 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
                 summary = {key: item.get(key) for key in ('url', 'title', 'status_code', 'webserver', 'content_type', 'content_length', 'location', 'tech', 'cdn_name', 'hash', 'timestamp')}
                 summary['url'] = url
                 row.setdefault('httpx', [])
-                row['httpx'] = [r for r in row['httpx'] if r.get('url') != url] + [summary]
+                row['httpx'] = [r for r in row['httpx'] if base_url(r.get('url') or '') != base_url(url)] + [summary]
                 row['title'] = item.get('title', '')
                 for tech in item.get('tech') or []:
                     if tech not in {r['name'] for r in row.get('technologies', [])}:
                         row.setdefault('technologies', []).append({'name': tech, 'evidence': 'httpx/Wappalyzer', 'confidence': 'medium'})
                 if item.get('status_code'):
                     row['status'] = 'web_alive'
-                    row['http'] = [r for r in row.get('http', []) if r['url'] != url] + [{'url': url, 'status': item['status_code'], 'redirect': item.get('location', '')}]
+                    row['http'] = [r for r in row.get('http', []) if base_url(r['url']) != base_url(url)] + [{'url': url, 'status': item['status_code'], 'redirect': item.get('location', '')}]
                 return 1
 
             reachable = [host for host in sorted(hosts) if has_dns(host)]
@@ -203,25 +208,26 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
             return await batches('httpx', reachable, max(10, min(50, scope.rate * 5)), probe)
 
         await stage('httpx', http_stage)
-        urls = []
-        for row in selected:
-            for response in row.get('http', []):
-                url = scope.url(response['url'])
-                if url and url not in urls:
-                    urls.append(url)
-        urls = urls[:cap]
+        blocked = denied()
+        active = hosts - blocked
+        urls = scan_urls([row for row in selected if row['hostname'] in hosts], scope, cap, blocked)
         url_file = work / 'urls.txt'
 
-        def collector(name, parse):
+        def collector(name, targets, parse):
             """Merge endpoints as each target finishes and stop once the per-stage limit is reached."""
-            found = checkpoint.get(name)[1]
+            finished, found = checkpoint.get(name)
+            waiting = sum(target not in finished for target in targets)
 
             def apply(output):
-                nonlocal found
-                incoming = [r for r in parse(output) if r and r['hostname'] in hosts]
-                kept = incoming[:max(0, cap - found)]
-                if len(kept) < len(incoming):
-                    job['warnings'].append(f'{name}: giữ {cap} endpoint do giới hạn URL/bước.')
+                nonlocal found, waiting
+                incoming = sorted(merge_endpoints([], [r for r in parse(output) if r and r['hostname'] in hosts]), key=endpoint_order)
+                # Share what is left between the waiting targets, so the first big site cannot use it all.
+                left = max(0, cap - found)
+                kept = incoming[:min(left, max(10, -(-left // max(1, waiting))))]
+                waiting -= 1
+                note = f'{name}: chỉ giữ một phần endpoint do giới hạn {cap} URL/bước.'
+                if len(kept) < len(incoming) and note not in job['warnings']:
+                    job['warnings'].append(note)
                 job['endpoints'] = merge_endpoints(job['endpoints'], kept)
                 found += len(kept)
                 return len(kept)
@@ -229,8 +235,9 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
 
         async def archive_stage():
             # gau is passive: never request the historical URLs during this stage.
-            apply, enough = collector('gau', lambda output: [endpoint(line, 'gau', scope) for line in output.splitlines()])
-            ordered = sorted(hosts, key=lambda host: (not has_dns(host), host))[:min(cap, 30)]
+            # Archives do not involve the target, so blocked hosts are still worth asking about, after the others.
+            ordered = sorted(hosts, key=lambda host: (not has_dns(host), host in blocked, host_rank(by_host[host])))[:min(cap, 30)]
+            apply, enough = collector('gau', ordered, lambda output: [endpoint(line, 'gau', scope) for line in output.splitlines()])
             return await batches('gau', ordered, 1, lambda names: tool(apply, 'gau', ['--providers', 'wayback,commoncrawl', '--threads', '1', '--timeout', '15', '--retries', '1', names[0]], timeout=min(timeout, 90), cwd=work), enough)
 
         await stage('gau', archive_stage)
@@ -244,7 +251,7 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
                 for item in json_lines(output):
                     request, response = item.get('request', {}), item.get('response', {})
                     yield endpoint(request.get('endpoint', ''), 'katana', scope, request.get('method', 'GET'), response.get('status_code'))
-            apply, enough = collector('katana', parse)
+            apply, enough = collector('katana', urls, parse)
 
             async def crawl(batch):
                 url_file.write_text('\n'.join(batch), encoding='utf-8')
@@ -254,19 +261,21 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
         await stage('katana', crawl_stage)
 
         async def javascript_stage():
-            incoming, details = await javascript_recon(urls, job['endpoints'], scope, hosts, proxy.url, cap, cancelled)
+            incoming, details = await javascript_recon(urls, job['endpoints'], scope, active, proxy.url, cap, cancelled)
             job['endpoints'] = merge_endpoints(job['endpoints'], incoming)
             stages[-1]['details'] = details
             return len(incoming)
 
         await stage('javascript', javascript_stage, limit=min(cap, 50) * (gap + 13))
 
+        pictured = [by_host[host] for host in dict.fromkeys(urlsplit(url).hostname for url in urls)][:min(cap, 50)]
+
         async def screenshots():
             if os.getenv('BROWSER_URL'):
                 import aiohttp
                 count = 0
                 async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=40)) as client:
-                    for row in selected[:min(cap, 50)]:
+                    for row in pictured:
                         url = next((u for u in urls if urlsplit(u).hostname == row['hostname']), None)
                         if not url:
                             continue
@@ -293,7 +302,7 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.launch(executable_path=os.getenv('CHROMIUM_PATH') or None, headless=True, proxy={'server': proxy.url}, args=['--disable-quic', '--disable-background-networking'])
                 try:
-                    for row in selected[:min(cap, 50)]:
+                    for row in pictured:
                         url = next((u for u in urls if urlsplit(u).hostname == row['hostname']), None)
                         if not url:
                             continue
@@ -318,7 +327,7 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
                     await browser.close()
             return count
 
-        await stage('screenshots', screenshots, limit=min(cap, 50, len(selected)) * 42)
+        await stage('screenshots', screenshots, limit=max(1, len(pictured)) * 42)
 
         async def nuclei_stage():
             if not urls:
@@ -365,14 +374,14 @@ async def run_pipeline(job, selected, save, data_dir, cancelled):
         await stage('ffuf', fuzz_stage)
 
         async def verify_stage():
-            count, skipped = await verify_endpoints(job['endpoints'], scope, hosts, proxy.url, cap, cancelled)
+            count, skipped = await verify_endpoints(job['endpoints'], scope, active, proxy.url, cap, cancelled)
             stages[-1]['details'] = {'head_requests': count, 'skipped_method_or_action': skipped, 'note': 'HEAD only; redirects are not followed; no GET fallback.'}
             return count
 
         await stage('verify', verify_stage, limit=cap * (gap + 11))
 
         async def arjun_stage():
-            count, details = await arjun_parameters(job, urls, scope, hosts, proxy.url, work, cap, options.get('timeout', 180), cancelled)
+            count, details = await arjun_parameters(job, urls, scope, active, proxy.url, work, cap, options.get('timeout', 180), cancelled)
             stages[-1]['details'] = details
             return count
 
